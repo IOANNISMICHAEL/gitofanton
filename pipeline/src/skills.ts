@@ -12,6 +12,7 @@ export const SKILL_TOPICS = [
   'skills', 'skill-md', 'claude-code-plugin', 'claude-code-plugins', 'claude-plugin', 'claude-plugins',
 ]
 export const MAX_SKILLS_PER_REPO = 300
+const MAX_PATH = 400 // characters; longer paths could push a batch of rows past D1's 2 MB per parameter
 
 export type Found = {
   kind: 'skill' | 'plugin'
@@ -47,6 +48,18 @@ export function parseFrontmatter(text: string): { name: string | null; descripti
     return v || null
   }
   return { name: get('name'), description: get('description') }
+}
+
+/** name and description from a plugin.json. Anyone can publish one: values that aren't text are ignored. */
+export function parseManifest(text: string): { name: string | null; description: string | null } {
+  let m: { name?: unknown; description?: unknown } | null = null
+  try {
+    m = JSON.parse(text)
+  } catch {
+    /* unreadable manifest: the caller falls back to the folder name */
+  }
+  const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v : null)
+  return { name: str(m?.name), description: str(m?.description) }
 }
 
 /** Fallback skill name: the folder holding SKILL.md, or the repo name for a root SKILL.md. */
@@ -95,7 +108,7 @@ export async function scanRepo(r: RepoMeta): Promise<Found[] | null> {
     throw e
   }
   if (!tree) return []
-  const { skills, plugins } = classifyPaths(tree.tree.filter((t) => t.type === 'blob').map((t) => t.path))
+  const { skills, plugins } = classifyPaths(tree.tree.filter((t) => t.type === 'blob' && t.path.length <= MAX_PATH).map((t) => t.path))
   const repoName = r.fullName.split('/')[1]
   const found: Found[] = []
   await mapLimit(skills.slice(0, MAX_SKILLS_PER_REPO), 6, async (path) => {
@@ -103,14 +116,9 @@ export async function scanRepo(r: RepoMeta): Promise<Found[] | null> {
     found.push({ kind: 'skill', path, name: fm.name ?? skillDirName(path, repoName), description: fm.description })
   })
   await mapLimit(plugins.slice(0, 100), 6, async (path) => {
-    let meta: { name?: string; description?: string } = {}
-    try {
-      meta = JSON.parse((await readHead(r.fullName, path)) ?? '{}')
-    } catch {
-      /* unreadable manifest: fall back to the folder name */
-    }
+    const meta = parseManifest((await readHead(r.fullName, path)) ?? '')
     const dir = path.replace(/\/?\.claude-plugin\/plugin\.json$/, '')
-    found.push({ kind: 'plugin', path, name: meta.name ?? (dir.split('/').pop() || repoName), description: meta.description ?? null })
+    found.push({ kind: 'plugin', path, name: meta.name ?? (dir.split('/').pop() || repoName), description: meta.description })
   })
   if (tree.truncated) log('skills: tree truncated (very large repo), partial scan', { repo: r.fullName })
   return found.sort((a, b) => a.path.localeCompare(b.path))

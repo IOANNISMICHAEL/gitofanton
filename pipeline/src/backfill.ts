@@ -55,6 +55,7 @@ export async function runBackfill(categories: string[], now: Date) {
   let pages = 0
   let written = 0
   let finished = 0
+  let unavailable = 0
   try {
     for (const id of repos) {
       const nodeId = state.repos[id]?.[0]
@@ -73,9 +74,18 @@ export async function runBackfill(categories: string[], now: Date) {
         }
         const page = await fetchStarDates(nodeId, cursor)
         pages++
+        if (!page.available) {
+          complete = false
+          break
+        }
         dates.push(...page.dates)
         if (!page.more || !page.dates.length || page.dates.some((d) => d.slice(0, 10) < from)) break
         cursor = page.cursor
+      }
+      // No star list from GitHub: not done, so it's tried again once one is available (plan 0.2d).
+      if (!dates.length && !complete) {
+        if (++unavailable >= 5) break
+        continue
       }
       const rows = starsPerDay(dates, from, to, complete)
         .filter(([, n]) => n >= DAILY_MIN_STARS)

@@ -36,16 +36,48 @@ export const QUIET_RUNS_PER_DAY = 5 // quiet repos checked per run = quiet total
 export const MAX_HOURS_PER_RUN = 72
 export const FIRST_RUN_LOOKBACK_HOURS = 4
 
-// D1 free limit is 100k rows written/day, split between the two jobs (each keeps its own count in KV).
+// D1 free limit is 100k rows written/day, split between the two jobs (each keeps its own count in KV):
+// 55k (data) + 30k (discover) = 85k/day, leaving 15k headroom for migrations and retries.
 export const D1_DAILY_WRITE_GUARD = 55_000 // data.yml
 export const D1_DISCOVER_WRITE_GUARD = 30_000 // discover.yml (first MCP import spreads over ~3–4 days)
 // Part of discover's daily share kept for repo linking and downloads while the first import is still running.
-export const DISCOVER_RESERVE_WRITES = 10_000
-// D1 free tier: 5M rows read per day across all jobs. Discover runs twice a day; data runs ~6 times
-// and reads only changed rows (indexes in migrations/0004).
-export const DISCOVER_READ_CAP = 600_000
+export const DISCOVER_RESERVE_WRITES = 12_000 // downloads: ~4.5k packages x DOWNLOAD_WRITE_FACTOR, plus growth
+// Kept by resolve-repos for the steps after it, so its backlog can't use up the guard every day.
+export const LATER_STEPS_RESERVE_WRITES = 8_000
+// Rows D1 writes per row: the table plus each index touched (measured in workerd, 2026-12-17).
+export const REPO_WRITE_FACTOR = 3 // full_name, enriched_at
+export const TOOL_WRITE_FACTOR = 4 // slug, changed_at, tools_skill_repo (MCP servers and agents: 3)
+export const TOOL_UPDATE_WRITE_FACTOR = 2 // changed_at
+export const DOWNLOAD_WRITE_FACTOR = 2 // tool_downloads_recent
+// The literal in migrations/0005: SQLite uses the partial index only when the query repeats it.
+export const DOWNLOADS_INDEX_FLOOR = '2026-11-30'
 
-// History backfill (M16): the repos on the site's lists, 30 days back, a share of each discover run.
+// D1 free tier: 5M rows read/day for the whole account; both jobs together must stay under 4M.
+// Worst case (2026-12-17; query costs measured in workerd at production table sizes):
+//   data, 12 runs (6 + 6 backups): rollover 595k + history 200k + downloads 128k, each once a day;
+//                                  ~20k per run for changed rows                        = ~1.16M
+//   discover, any number of runs:  1.4M a day + one last query of at most ~140k         = ~1.54M
+//   total                                                                               = ~2.7M
+// Not enforced: a data run that still fails after the rollover reads it again next time (+595k), and
+// one that fails after the item pages also history and downloads (+923k in all). Since plan step 4,
+// search failures no longer do that; a failing D1, KV or file write still can.
+// The rollover reads all of daily_stats, which grows by ~10k rows a day (history by ~3k until it is 90
+// days long). With no failed data run this passes 4M about mid-April 2027; with one failed rollover a
+// day, about 17 Jan 2027; with two, about 21 Dec 2026.
+export const DISCOVER_DAILY_READ_CAP = 1_400_000 // all runs of a UTC day, counted in KV
+export const DISCOVER_READ_CAP = 600_000 // one run
+// Most one step may read, so a heavy step stops alone. In brackets: measured for a normal run (~470k in
+// all); the slack is for tools growing. They add up to more than the run's cap: no run needs all of it.
+export const DISCOVER_STEP_READ_CAPS = {
+  'mcp-registry': 100_000, // [13k]
+  downloads: 200_000, // [97k: one scan of tools]
+  'resolve-repos': 280_000, // [152k: one scan of tools plus the sort]
+  agents: 20_000, // [3k]
+  skills: 40_000, // [10k]
+  reclassify: 280_000, // [197k: one scan of tools, one of repos]
+}
+
+// History backfill (M16): the repos on the site's lists, 30 days back. Not scheduled (backfill.ts): GitHub refuses the star lists.
 export const TRACKING_START = '2026-10-17' // our own daily history starts here; "since tracking" sums from it
 export const BACKFILL_REPOS = 2000
 export const BACKFILL_DAYS = 30
@@ -57,6 +89,7 @@ export const TOOL_REPO_LOOKUPS_PER_DAY = 3000
 // Repo file-list checks per discover run. GITHUB_TOKEN allows 1,000 REST calls/hour; a GH_PAT 5,000.
 export const TREE_SCANS_PER_RUN = Number(process.env.TREE_SCANS_PER_RUN ?? 900)
 export const TOOL_REPO_RECHECK_DAYS = 7
+export const SKILL_RETRY_DAYS = 7 // a repo GitHub could not list is tried again after this
 export const OUT_FILE_LIMIT = 18_000 // Workers static assets limit is 20,000 files per version
 export const FORMULA_VERSION = 1
 

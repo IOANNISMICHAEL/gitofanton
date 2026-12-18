@@ -1,4 +1,4 @@
-import { TRACKING_START } from './config.ts'
+import { BACKFILL_DAYS, REPO_WRITE_FACTOR, TRACKING_START } from './config.ts'
 // D1 access for repos and daily_stats.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -6,7 +6,7 @@ import { gunzipSync, gzipSync } from 'node:zlib'
 import { d1, d1BulkWrite } from './cf.ts'
 import type { Category } from './config.ts'
 import type { RepoMeta } from './github.ts'
-import { log } from './util.ts'
+import { addDays, daysBetween, log } from './util.ts'
 
 export type RepoRow = {
   id: number
@@ -55,8 +55,7 @@ export async function upsertRepos(repos: (RepoMeta & { category: Category })[], 
     isArchived: r.isArchived ? 1 : 0,
     enrichedAt,
   }))
-  // repos has one secondary index (full_name): ~2 written rows per upserted row.
-  await d1BulkWrite(UPSERT_REPOS, rows, 400, 2)
+  await d1BulkWrite(UPSERT_REPOS, rows, 400, REPO_WRITE_FACTOR)
 }
 
 const INSERT_DAILY = `
@@ -68,19 +67,36 @@ export async function writeDailyStats(rows: [number, string, number, number, num
   await d1BulkWrite(INSERT_DAILY, rows, 2000, 1)
 }
 
+const MASK_BITS = 52 // days per bitmask: sums stay exact in a JS number
+
 /** Sum finalized daily_stats over the 7- and 30-day windows ending on `lastDay` (inclusive). */
 export async function windowSums(from30: string, from7: string, lastDay: string) {
-  const r = await d1<{ id: number; s7: number; s30: number; f7: number; a7: number; f30: number; sAll: number }>(
+  // COUNT(DISTINCT day) needs a second scan of the whole table, so the days are counted in this one:
+  // each repo returns the days it has as bitmasks (one row per repo and day, so SUM works as OR).
+  // No row is older than the first backfill's BACKFILL_DAYS before tracking started.
+  const firstDay = addDays(TRACKING_START, -BACKFILL_DAYS)
+  const masks = Array.from({ length: Math.max(1, Math.ceil((daysBetween(firstDay, lastDay) + 1) / MASK_BITS)) }, (_, i) => i)
+  const maskSql = masks.map((i) => {
+    const from = addDays(firstDay, i * MASK_BITS)
+    return `SUM(CASE WHEN day >= '${from}' AND day < '${addDays(from, MASK_BITS)}' THEN 1 << CAST(julianday(day) - julianday('${from}') AS INTEGER) ELSE 0 END) AS m${i}`
+  })
+  type Sums = { id: number; s7: number; s30: number; f7: number; a7: number; f30: number; sAll: number }
+  const r = await d1<Sums & Record<`m${number}`, number>>(
     `SELECT repo_id AS id,
             SUM(CASE WHEN day >= ?2 THEN stars ELSE 0 END) AS s7, SUM(CASE WHEN day >= ?1 THEN stars ELSE 0 END) AS s30,
             SUM(CASE WHEN day >= ?2 THEN forks ELSE 0 END) AS f7, SUM(CASE WHEN day >= ?1 THEN forks ELSE 0 END) AS f30,
             SUM(CASE WHEN day >= ?2 THEN pushes + issues ELSE 0 END) AS a7,
-            SUM(CASE WHEN day >= ?4 THEN stars ELSE 0 END) AS sAll
+            SUM(CASE WHEN day >= ?4 THEN stars ELSE 0 END) AS sAll,
+            ${maskSql.join(',\n            ')}
      FROM daily_stats WHERE day <= ?3 GROUP BY repo_id`,
     [from30, from7, lastDay, TRACKING_START],
   )
-  const days = await d1<{ n: number }>(`SELECT COUNT(DISTINCT day) AS n FROM daily_stats WHERE day <= ?1`, [lastDay])
-  return { rows: r.results, historyDays: days.results[0]?.n ?? 0 }
+  const days = masks.map(() => 0n)
+  const rows = r.results.map((row): Sums => {
+    for (const i of masks) days[i] |= BigInt(row[`m${i}`])
+    return { id: row.id, s7: row.s7, s30: row.s30, f7: row.f7, a7: row.a7, f30: row.f30, sAll: row.sAll }
+  })
+  return { rows, historyDays: days.reduce((n, m) => n + m.toString(2).replaceAll('0', '').length, 0) }
 }
 
 const REPO_COLUMNS = `id, node_id, stars, forks, full_name, description, language, topics, license, homepage, avatar_url, created_at, pushed_at,
@@ -165,8 +181,9 @@ export async function reposToClassify(version: number) {
 /** rows: [repoId, category]. Stamps category_v; only repos the rules can't place are written. */
 export async function setRepoCategories(rows: [number, string][], version: number) {
   await d1BulkWrite(
-    `UPDATE repos SET category = (SELECT value->>1 FROM json_each(?1) WHERE value->>0 = repos.id), category_v = ?2
-     WHERE id IN (SELECT value->>0 FROM json_each(?1))`,
+    `UPDATE repos SET category = j.category, category_v = ?2
+     FROM (SELECT value->>0 AS id, value->>1 AS category FROM json_each(?1)) AS j
+     WHERE repos.id = j.id`,
     rows,
     1000,
     1,

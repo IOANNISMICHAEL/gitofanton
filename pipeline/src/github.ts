@@ -169,7 +169,8 @@ export async function fetchStarDates(nodeId: string, before: string | null) {
     { id: nodeId, before },
   )
   const sg = data.node?.stargazers
-  return { dates: (sg?.edges ?? []).map((e) => e.starredAt), more: !!sg?.pageInfo.hasPreviousPage, cursor: sg?.pageInfo.startCursor ?? null }
+  // available: false when GitHub withholds the list (it has, for non-collaborators, since mid-2026).
+  return { dates: (sg?.edges ?? []).map((e) => e.starredAt), more: !!sg?.pageInfo.hasPreviousPage, cursor: sg?.pageInfo.startCursor ?? null, available: !!sg }
 }
 
 /** Time one 100-id batch with lighter query shapes, to learn what the star lookup actually costs. */

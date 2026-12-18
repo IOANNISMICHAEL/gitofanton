@@ -41,11 +41,20 @@ export function initWriteBudget(alreadyWrittenToday: number, dailyGuard = D1_DAI
 /** Rows that can still be written today under this job's guard. */
 export const writeBudgetLeft = () => guard - writtenTodayBefore - writtenThisRun
 
-/** Rows this run may read before it stops cleanly (Infinity = no cap). D1 free tier: 5M reads/day for all jobs. */
+/** Rows this run may read before D1 calls are refused (Infinity = no cap). D1 free tier: 5M reads/day for all jobs. */
 let readCap = Infinity
 export const setReadCap = (rows: number) => {
   readCap = rows
 }
+
+/** `readThisRun` at which the current step must stop. Each step gets its own share, so a heavy one can't starve the rest. */
+let stepReadEnd = Infinity
+export const startStepReads = (rows: number) => {
+  stepReadEnd = readThisRun + rows
+}
+
+/** Rows the current step may still read (Infinity = no cap). */
+export const readBudgetLeft = () => Math.min(readCap, stepReadEnd) - readThisRun
 
 export const d1Usage = () => ({ writtenThisRun, readThisRun, writtenToday: writtenTodayBefore + writtenThisRun })
 
@@ -54,6 +63,21 @@ export class WriteBudgetError extends Error {}
 
 /** Cloudflare refused the query: the account's free daily D1 limit is used up until 00:00 UTC. */
 export class D1LimitError extends WriteBudgetError {}
+
+/**
+ * The current step (or the whole run) used its read allowance: only this step stops.
+ * Deliberately not a WriteBudgetError, which stops the run.
+ */
+export class ReadCapError extends Error {}
+
+/**
+ * Checked before a query, so a finished query's rows are never thrown away. A query's cost is only
+ * known afterwards: one step can pass its allowance by at most one query.
+ */
+function assertReadBudget() {
+  if (readThisRun >= readCap) throw new ReadCapError(`D1 read cap: ${readThisRun} rows read this run (cap ${readCap})`)
+  if (readThisRun >= stepReadEnd) throw new ReadCapError(`D1 read cap: this step used its read allowance (${readThisRun} rows read this run)`)
+}
 
 /** Stop before writing if `estimatedRows` would push today's total past the guard. */
 export function assertWriteBudget(estimatedRows: number) {
@@ -64,6 +88,7 @@ export function assertWriteBudget(estimatedRows: number) {
 }
 
 export async function d1<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<D1Result<T>> {
+  assertReadBudget()
   const url = `${API}/accounts/${env('CLOUDFLARE_ACCOUNT_ID')}/d1/database/${env('D1_DATABASE_ID')}/query`
   const res = await cfFetch(url, {
     method: 'POST',
@@ -79,13 +104,12 @@ export async function d1<T = Record<string, unknown>>(sql: string, params: unkno
   const r = body.result[0]
   writtenThisRun += r.meta?.rows_written ?? 0
   readThisRun += r.meta?.rows_read ?? 0
-  if (readThisRun > readCap) throw new WriteBudgetError(`D1 read cap: ${readThisRun} rows read this run (cap ${readCap})`)
   return r
 }
 
 /**
  * Write many rows with one statement per chunk: `sql` must read rows from `json_each(?1)`.
- * Each row counts as ~2 written rows when the table has one index.
+ * `writeFactor` = rows written per row: the table plus every index the statement touches.
  */
 export async function d1BulkWrite(sql: string, rows: unknown[], rowsPerChunk = 500, writeFactor = 2, extraParams: unknown[] = []) {
   if (rows.length === 0) return

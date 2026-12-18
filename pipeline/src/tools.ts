@@ -3,9 +3,10 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { gunzipSync, gzipSync } from 'node:zlib'
-import { log } from './util.ts'
+import { addDays, log, utcDay } from './util.ts'
 import { d1, d1BulkWrite } from './cf.ts'
-import type { Category } from './config.ts'
+import { CACHE_DIR, readDayCache, writeDayCache } from './day-cache.ts'
+import { DOWNLOAD_WRITE_FACTOR, DOWNLOADS_INDEX_FLOOR, TOOL_UPDATE_WRITE_FACTOR, TOOL_WRITE_FACTOR, type Category } from './config.ts'
 
 export type ToolRow = {
   type: 'mcp' | 'skill' | 'agent' | 'plugin'
@@ -50,9 +51,9 @@ ON CONFLICT(slug) DO UPDATE SET
   repo_checked_at = CASE WHEN tools.repo_url IS excluded.repo_url THEN tools.repo_checked_at END
 WHERE tools.content_hash IS NOT excluded.content_hash`
 
-/** Upsert tools; `hash` covers everything shown, so only new or changed records cost a write. tools has one UNIQUE index (slug): ~2 rows written per changed row. */
+/** Upsert tools; `hash` covers everything shown, so only new or changed records cost a write. */
 export async function upsertTools(rows: (ToolRow & { hash: string })[]) {
-  await d1BulkWrite(UPSERT_TOOLS, rows, 300, 2, [new Date().toISOString()])
+  await d1BulkWrite(UPSERT_TOOLS, rows, 300, TOOL_WRITE_FACTOR, [new Date().toISOString()])
 }
 
 /** Skills/plugins of rescanned repos that are no longer there: marked removed (kept for history). */
@@ -81,12 +82,13 @@ export async function toolsNeedingRepo(limit: number, recheckBefore: string) {
 /** rows: [toolId, repoId | null] */
 export async function setToolRepos(rows: [number, number | null][], checkedAt: string) {
   await d1BulkWrite(
-    `UPDATE tools SET repo_id = (SELECT value->>1 FROM json_each(?1) WHERE value->>0 = tools.id), repo_checked_at = ?2,
-       changed_at = CASE WHEN repo_id IS NOT (SELECT value->>1 FROM json_each(?1) WHERE value->>0 = tools.id) THEN ?2 ELSE changed_at END
-     WHERE id IN (SELECT value->>0 FROM json_each(?1))`,
+    `UPDATE tools SET repo_id = j.repo_id, repo_checked_at = ?2,
+       changed_at = CASE WHEN tools.repo_id IS NOT j.repo_id THEN ?2 ELSE tools.changed_at END
+     FROM (SELECT value->>0 AS id, value->>1 AS repo_id FROM json_each(?1)) AS j
+     WHERE tools.id = j.id`,
     rows,
     1000,
-    1,
+    TOOL_UPDATE_WRITE_FACTOR,
     [checkedAt],
   )
 }
@@ -100,13 +102,16 @@ export async function packagesForSlice(slice: number, slices: number) {
   return r.results
 }
 
-/** rows: [toolId, week, downloads] */
+/** rows: [toolId, week, downloads]. tool_downloads_recent adds 1 index write per changed row (writeFactor = 2). */
 export async function writeDownloads(rows: [number, string, number][]) {
   await d1BulkWrite(
-    `INSERT OR REPLACE INTO tool_downloads (tool_id, week, downloads) SELECT value->>0, value->>1, value->>2 FROM json_each(?1)`,
+    `INSERT INTO tool_downloads (tool_id, week, downloads)
+     SELECT value->>0, value->>1, value->>2 FROM json_each(?1) WHERE true
+     ON CONFLICT(tool_id, week) DO UPDATE SET downloads = excluded.downloads
+     WHERE tool_downloads.downloads IS NOT excluded.downloads`,
     rows,
     2000,
-    1,
+    DOWNLOAD_WRITE_FACTOR,
   )
 }
 
@@ -146,12 +151,13 @@ export async function toolsToClassify(version: number, limit: number) {
 /** rows: [toolId, category]. Always stamps category_v so each row is classified once per version. */
 export async function setToolCategories(rows: [number, string][], version: number) {
   await d1BulkWrite(
-    `UPDATE tools SET category = (SELECT value->>1 FROM json_each(?1) WHERE value->>0 = tools.id), category_v = ?2,
-       changed_at = CASE WHEN category IS NOT (SELECT value->>1 FROM json_each(?1) WHERE value->>0 = tools.id) THEN ?3 ELSE changed_at END
-     WHERE id IN (SELECT value->>0 FROM json_each(?1))`,
+    `UPDATE tools SET category = j.category, category_v = ?2,
+       changed_at = CASE WHEN tools.category IS NOT j.category THEN ?3 ELSE tools.changed_at END
+     FROM (SELECT value->>0 AS id, value->>1 AS category FROM json_each(?1)) AS j
+     WHERE tools.id = j.id`,
     rows,
     1000,
-    1,
+    TOOL_UPDATE_WRITE_FACTOR,
     [version, new Date().toISOString()],
   )
 }
@@ -243,11 +249,22 @@ export async function readToolsCached(dir: string): Promise<ToolRead[]> {
   return rows
 }
 
-/** Latest weekly downloads per tool (most recent week each tool has). */
-export async function latestDownloads(): Promise<Map<number, number>> {
+/**
+ * Latest weekly downloads per tool (its newest week in the last 21 days). Read once per UTC day: with
+ * every package filled in this is ~128k rows, too many for every data run. New numbers show the next day.
+ */
+export async function latestDownloads(now = new Date(), dir = CACHE_DIR): Promise<Map<number, number>> {
+  const today = utcDay(now)
+  const cached = readDayCache<[number, number][]>(dir, 'downloads.v1', today)
+  if (cached) return new Map(cached)
+  // In week order, so each tool's newest week is the one the Map keeps. The literal lets SQLite use the
+  // partial index; `?1` comes first because SQLite seeks from the first bound.
   const r = await d1<{ tool_id: number; downloads: number }>(
-    `SELECT tool_id, downloads FROM tool_downloads d
-     WHERE week = (SELECT MAX(week) FROM tool_downloads x WHERE x.tool_id = d.tool_id) AND week >= date('now', '-21 days')`,
+    `SELECT tool_id, downloads FROM tool_downloads
+     WHERE week >= ?1 AND week >= '${DOWNLOADS_INDEX_FLOOR}' ORDER BY week`,
+    [addDays(today, -21)],
   )
-  return new Map(r.results.map((x) => [x.tool_id, x.downloads]))
+  const latest = new Map(r.results.map((x) => [x.tool_id, x.downloads]))
+  writeDayCache(dir, 'downloads.v1', today, [...latest])
+  return latest
 }

@@ -4,11 +4,12 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { d1 } from './cf.ts'
+import { CACHE_DIR, readDayCache, writeDayCache } from './day-cache.ts'
 import type { RepoRow } from './repos.ts'
 import { isEligible, score, type Scored } from './score.ts'
 import { isListed, link, publisherCounts } from './toolbox.ts'
 import type { ToolRead } from './tools.ts'
-import { chunk, log } from './util.ts'
+import { addDays, chunk, log, utcDay } from './util.ts'
 
 export const ITEM_PAGES = 10_000
 /** Minimum share of the pages per type; unused shares fall to the best of the rest. */
@@ -138,23 +139,39 @@ export function selectPages(repos: Scored[], rows: Map<number, RepoRow>, tools: 
   return { picked: withPath, repoPath, toolPath }
 }
 
-/** Daily stars gained (daily_stats rows) for the given repos over the last HISTORY_DAYS. */
+type History = [day: string, stars: number][]
+
+/** Daily stars gained (daily_stats rows) for the given repos since `since`. */
 async function readHistory(repoIds: number[], since: string) {
-  const hist = new Map<number, [string, number][]>()
+  const hist = new Map<number, History>(repoIds.map((id) => [id, []]))
   for (const ids of chunk(repoIds, 2000)) {
+    // Primary key order: sorting by day alone would count every row as read twice.
     const r = await d1<{ repo_id: number; day: string; stars: number }>(
-      'SELECT repo_id, day, stars FROM daily_stats WHERE repo_id IN (SELECT value FROM json_each(?1)) AND day >= ?2 ORDER BY day',
+      'SELECT repo_id, day, stars FROM daily_stats WHERE repo_id IN (SELECT value FROM json_each(?1)) AND day >= ?2 ORDER BY repo_id, day',
       [JSON.stringify(ids), since],
     )
-    for (const row of r.results) hist.set(row.repo_id, [...(hist.get(row.repo_id) ?? []), [row.day, row.stars]])
+    for (const row of r.results) hist.get(row.repo_id)!.push([row.day, row.stars])
   }
   return hist
 }
 
+/**
+ * Finished days change once a day (the rollover, before this step), so each repo's history is read once
+ * per UTC day and kept in the pipeline cache. Days the discover job backfills show from the next day.
+ */
+export async function readHistoryCached(dir: string, repoIds: number[], now: Date) {
+  const today = utcDay(now)
+  const hist = new Map(readDayCache<[number, History][]>(dir, 'history.v1', today) ?? [])
+  const missing = repoIds.filter((id) => !hist.has(id))
+  for (const [id, days] of await readHistory(missing, addDays(today, -HISTORY_DAYS))) hist.set(id, days)
+  log('item-pages: history', { repos: repoIds.length, read: missing.length })
+  writeDayCache(dir, 'history.v1', today, [...hist])
+  return hist
+}
+
 export async function writePages(siteDir: string, sel: ReturnType<typeof selectPages>, now: Date) {
-  const since = new Date(now.getTime() - HISTORY_DAYS * 86_400_000).toISOString().slice(0, 10)
   const repoIds = [...new Set(sel.picked.map((x) => x.c.repo?.id).filter((x): x is number => !!x))]
-  const hist = await readHistory(repoIds, since)
+  const hist = await readHistoryCached(CACHE_DIR, repoIds, now)
 
   const ref = (x: (typeof sel.picked)[number]): Ref => ({ p: x.p, n: x.name, k: x.c.kind, s: x.c.repo?.stars ?? 0, g: x.c.repo?.gain.week ?? 0 })
   const byRepo = new Map<number, (typeof sel.picked)[number][]>()
