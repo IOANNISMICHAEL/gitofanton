@@ -12,3 +12,8 @@ next-env.d.ts
 .cache/
 web/public/data/
 web/.item-data/
+
+# Local-only: review notes and Kanso boards (never published)
+review_findings.md
+*.todos
+.kanso/

@@ -31,7 +31,9 @@ export const MOVING_MIN_WEEK_GAIN = 10 // finalized stars over the last 6 days t
 export const QUIET_RECHECK_HOURS = 20
 export const QUIET_RUNS_PER_DAY = 5 // quiet repos checked per run = quiet total / this (6 runs/day leaves slack)
 
-export const MAX_HOURS_PER_RUN = 8 // GH Archive hourly files per run
+// 72 covers a 3-day outage in one run, clears the ~150-hour backlog in 3 runs, and costs ~22 s at
+// ~0.3 s/hour, inside the ~2 spare minutes of the 30-minute job.
+export const MAX_HOURS_PER_RUN = 72
 export const FIRST_RUN_LOOKBACK_HOURS = 4
 
 // D1 free limit is 100k rows written/day, split between the two jobs (each keeps its own count in KV).
