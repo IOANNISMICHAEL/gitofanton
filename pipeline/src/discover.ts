@@ -3,7 +3,7 @@ import { DISCOVER_CAP, GITHUB_CONCURRENCY, NEW_REPO_MIN_STARS, RISING_MAX_AGE_DA
 import { fetchMetaByNames, searchCount, searchPage, type RepoMeta } from './github.ts'
 import type { Activity } from './ingest-gharchive.ts'
 import type { SeedTask, State } from './state.ts'
-import { addDays, chunk, log, mapLimit } from './util.ts'
+import { addDays, chunk, log, mapLimit, warnStep } from './util.ts'
 
 const BASE = 'fork:false archived:false'
 const SEARCH_CAP = 1000 // GitHub search returns at most 1,000 results per query
@@ -68,10 +68,17 @@ export async function runSearchSeeds(state: State, today: string): Promise<RepoM
   let pages = 0
   while (state.seed.queue.length && pages < SEARCH_PAGES_PER_RUN) {
     const task = state.seed.queue[0]
-    const { repos, next } = await searchPage(task.q, task.after)
+    let page: { repos: RepoMeta[]; next: string | null }
+    try {
+      page = await searchPage(task.q, task.after)
+    } catch (e) {
+      // Return repos from earlier pages so progress already popped from the queue isn't lost.
+      warnStep('search-seeds', e)
+      break
+    }
     pages++
-    found.push(...repos)
-    if (next && repos.length) task.after = next
+    found.push(...page.repos)
+    if (page.next && page.repos.length) task.after = page.next
     else state.seed.queue.shift()
   }
   log('discover: search', { pages, found: found.length, queueLeft: state.seed.queue.length })

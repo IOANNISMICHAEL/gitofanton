@@ -2,18 +2,19 @@
 // discovery → enrichment → score → JSON → state. Writes generatedAt to $GITHUB_OUTPUT for the deploy check.
 import { appendFileSync } from 'node:fs'
 import { d1Usage, initWriteBudget, D1LimitError } from './cf.ts'
-import { DAILY_MIN_STARS, ENRICH_CAP, ENRICH_STALE_DAYS, GITHUB_CONCURRENCY } from './config.ts'
+import { ENRICH_CAP, ENRICH_STALE_DAYS, GITHUB_CONCURRENCY } from './config.ts'
 import { loadOverrides, loadRules, makeCategoriser } from './categorise.ts'
 import { runArchiveDiscovery, runSearchSeeds } from './discover.ts'
-import { benchmarkSnapshotQuery, fetchMetaByNodeIds, fetchRecentStargazers, fetchSnapshots, graphqlStats, type RepoMeta } from './github.ts'
+import { benchmarkSnapshotQuery, fetchMetaByNodeIds, fetchSnapshots, graphqlStats, type RepoMeta } from './github.ts'
 import { ingestGhArchive, type Activity } from './ingest-gharchive.ts'
 import { readReposCached, upsertRepos, windowSums, writeDailyStats, type RepoRow } from './repos.ts'
 import { CLASSIFIER_VERSION } from './classify.ts'
 import type { Category } from './config.ts'
 import type { Scored } from './score.ts'
 import { planSnapshots } from './snapshot.ts'
+import { prepareRollover, prevDayShare, rollingTodayGain } from './rollover.ts'
 import { loadState, loadWindows, saveState, saveWindows, type State, type Tracked, type Windows } from './state.ts'
-import { DAY_MS, addDays, chunk, log, mapLimit, step, stepTimings, utcDay } from './util.ts'
+import { DAY_MS, addDays, chunk, log, mapLimit, optionalStep, step, stepTimings, utcDay } from './util.ts'
 import { writeAll } from './write-json.ts'
 import { countTools, latestDownloads, readToolsCached } from './tools.ts'
 import { writeToolbox } from './toolbox.ts'
@@ -22,8 +23,7 @@ import { dirname } from 'node:path'
 import { writeSearch } from './search.ts'
 import { writeNews } from './news.ts'
 import { selectPages, writePages, type ItemPaths } from './items.ts'
-import { BURST_MIN_DAY_GAIN, STARGAZER_PAGES_FOR_BURST, coordinated, judge, loadBlocklist, makeBlocker, pickCandidates, youngIds } from './trust.ts'
-import { rank } from './score.ts'
+import { loadBlocklist, makeBlocker } from './trust.ts'
 
 // The pipeline writes web/public/data; the site build that follows renders pages from it (A2).
 const OUT_DIR = process.env.OUT_DIR ?? 'web/public'
@@ -66,23 +66,9 @@ async function snapshotTiered(state: State, windows: Windows, recentActivity: Ac
 }
 
 async function rollover(state: State, today: string) {
-  const day = state.day
-  const act = state.activity[day] ?? {}
-  const rows: [number, string, number, number, number, number][] = []
-  const prevDay: Record<string, number> = {}
-  for (const [id, t] of Object.entries(state.repos)) {
-    const stars = t[1] - t[3]
-    if (stars > 0) prevDay[id] = stars
-    if (stars >= DAILY_MIN_STARS) {
-      const a = act[id] ?? [0, 0, 0, 0]
-      rows.push([Number(id), day, stars, Math.max(0, t[2] - t[4]), a[3], a[2]])
-    }
-    t[3] = t[1]
-    t[4] = t[2]
-  }
+  const { day, missed, rows } = prepareRollover(state, today)
   await writeDailyStats(rows)
-  state.prevDay = prevDay
-  log('rollover: daily_stats written', { day, rows: rows.length })
+  log('rollover: daily_stats written', { day, rows: rows.length, missed })
 
   const lastDay = addDays(today, -1)
   const { rows: sums, historyDays } = await windowSums(addDays(today, -29), addDays(today, -6), lastDay)
@@ -96,22 +82,9 @@ function pickCategory(rule: Category, r: RepoRow): Category {
   return r.category_v === CLASSIFIER_VERSION && r.category ? r.category : 'other'
 }
 
-async function runTrust(state: State, scored: Scored[], overrides: Record<string, { trusted?: boolean }>, now: Date, nowHour: number) {
+async function runTrust(state: State, scored: Scored[], overrides: Record<string, { trusted?: boolean }>, nowHour: number) {
   const records = (state.trust ??= {})
-  const visible = [rank('trending', scored, 'today', now).slice(0, 100), rank('trending', scored, 'week', now).slice(0, 100)]
-  const candidates = pickCandidates(visible, scored, records, nowHour)
-  for (const r of candidates) {
-    const dayStart = Date.parse(`${now.toISOString().slice(0, 10)}T00:00:00Z`)
-    const pages = r.gain.today >= BURST_MIN_DAY_GAIN ? STARGAZER_PAGES_FOR_BURST : 1
-    const sample = await fetchRecentStargazers(state.repos[r.id][0], dayStart, pages)
-    const { reason, signals } = judge(r, sample, now)
-    records[r.id] = { h: nowHour, f: reason, s: youngIds(sample) }
-    log('trust: checked', { repo: r.fullName, today: r.gain.today, week: r.gain.week, sampled: sample.length, signals, flagged: !!reason })
-  }
-  // Coordinated stars: compare stargazer samples checked in the last 7 days.
-  const recent = Object.fromEntries(Object.entries(records).filter(([, v]) => nowHour - v.h < 7 * 24))
-  const names = new Map(scored.map((r) => [String(r.id), r.fullName]))
-  for (const [id, reason] of coordinated(recent, names)) if (!records[id].f) records[id].f = reason
+  // GitHub restricts stargazer lists to repo admins (FORBIDDEN), so no new samples are fetched here.
   for (const [id, v] of Object.entries(records)) if (nowHour - v.h > 30 * 24) delete records[id]
   // Apply verdicts to this run's scores (the owner's `trusted` override wins).
   let flagged = 0
@@ -120,7 +93,7 @@ async function runTrust(state: State, scored: Scored[], overrides: Record<string
     r.flag = f
     if (f) flagged++
   }
-  log('trust', { checked: candidates.length, flagged, records: Object.keys(records).length })
+  log('trust', { flagged, records: Object.keys(records).length })
 }
 
 function track(state: State, metas: RepoMeta[], epochDay: number, nowHour: number) {
@@ -167,11 +140,11 @@ async function main() {
     reloadWindows = true
   }
 
-  // 4. Discovery → new tracked repos.
+  // 4. Discovery → new tracked repos (non-fatal: snapshot and state updates still land if search or lookup fails).
   const archiveActivity: Activity = { ...(state.activity[addDays(today, -1)] ?? {}), ...(state.activity[today] ?? {}) }
   const found = [
-    ...(await step('search-seeds', () => runSearchSeeds(state, today))),
-    ...(await step('archive-discovery', () => runArchiveDiscovery(state, archiveActivity, ing.names, epochDay))),
+    ...(await optionalStep('search-seeds', () => runSearchSeeds(state, today), [])),
+    ...(await optionalStep('archive-discovery', () => runArchiveDiscovery(state, archiveActivity, ing.names, epochDay), [])),
   ]
   const fresh = new Map<number, RepoMeta>()
   for (const m of found) if (!state.repos[m.id] && !m.isFork) fresh.set(m.id, m)
@@ -210,7 +183,7 @@ async function main() {
   const todayAct = state.activity[today] ?? {}
   // "Today" is the last 24 hours, not the UTC day so far: since midnight plus the matching share of
   // yesterday, so the list doesn't empty out at 00:00 UTC.
-  const dayLeft = 1 - (now.getTime() - Date.parse(`${today}T00:00:00Z`)) / 86_400_000
+  const dayLeft = prevDayShare(now, today)
   const prevDay = state.prevDay ?? {}
   const scored: Scored[] = []
   for (const r of rows) {
@@ -219,7 +192,7 @@ async function main() {
     const ov = overrides[r.full_name] ?? {}
     const s = win.sums[r.id] ?? [0, 0, 0, 0, 0, 0]
     const g1 = Math.max(0, t[1] - t[3])
-    const g24 = g1 + Math.round((prevDay[r.id] ?? 0) * dayLeft)
+    const g24 = rollingTodayGain(g1, prevDay[r.id] ?? 0, dayLeft)
     const f1 = Math.max(0, t[2] - t[4])
     const a = todayAct[r.id] ?? [0, 0, 0, 0]
     const topics = JSON.parse(r.topics ?? '[]') as string[]
@@ -246,8 +219,8 @@ async function main() {
     })
   }
 
-  // 7. Trust: check the most visible repos for fake stars (PLAN v2 §7).
-  await step('trust', () => runTrust(state, scored, overrides, now, nowHour))
+  // 7. Trust: apply stored verdicts (PLAN v2 §7).
+  await step('trust', () => runTrust(state, scored, overrides, nowHour))
 
   // 8. Item pages first (lists, radars and search link to them), then the JSON.
   const [tools, downloads] = await step('read-tools', () => Promise.all([readToolsCached(CACHE_DIR), latestDownloads()]))

@@ -144,7 +144,7 @@ export default function Home() {
         <section className="mt-14 grid gap-4 sm:grid-cols-3" aria-label="How it works">
           {[
             { icon: Timer, title: "Real growth, every 4 hours", text: "We read the star count of ~27,000 repositories and every tracked tool's repo, and rank by what they gained." },
-            { icon: ShieldCheck, title: "Bought stars filtered out", text: "Bursts, empty new accounts and coordinated starring are flagged and left out of rankings." },
+            { icon: ShieldCheck, title: "What we leave out", text: "Repo rankings leave out forks, archived repos, projects under 50 stars and blocklist matches for adult content, piracy, game cheats or malware." },
             { icon: Tags, title: "Grouped by the job", text: "A game-development category holds game repos, Unity MCP servers and Godot skills together." },
           ].map(({ icon: Icon, title, text }) => (
             <NeonCard key={title} className="p-6">

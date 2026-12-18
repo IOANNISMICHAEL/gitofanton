@@ -185,7 +185,7 @@ export function ListClient({
         <section aria-label="Flagged repositories" className="mt-10">
           <h2 className="mb-1 text-lg text-foreground">Flagged</h2>
           <p className="mb-2 text-sm text-muted-foreground">
-            Left out of rankings because their stars look bought or coordinated. The reason is on each card; gains are for this week.
+            Left out of rankings. The reason is on each card; gains are for this week.
           </p>
           {flagged === null ? (
             <p className="py-6 text-sm text-muted-foreground">Loading…</p>

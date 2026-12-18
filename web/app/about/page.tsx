@@ -58,27 +58,6 @@ function GrowthChart() {
   );
 }
 
-/** Illustration: normal starring vs a bought burst inside one hour. */
-function BurstChart() {
-  const organic = [3, 4, 2, 5, 4, 6, 5, 7, 6, 5, 8, 6, 7, 9, 8, 7, 6, 8, 9, 7, 6, 5, 6, 4];
-  const bought = organic.map((v, i) => (i === 14 ? 92 : v));
-  const H = 70;
-  const bars = (data: number[], y0: number, hot: boolean) =>
-    data.map((v, i) => {
-      // Square-root scale: everyday starring stays visible next to the spike.
-      const h = Math.sqrt(v / 92) * H;
-      return <rect key={i} x={i * 21} y={y0 + H - h} width={15} height={Math.max(1.5, h)} rx={2} className="fill-foreground" opacity={hot && v > 50 ? 1 : 0.4} />;
-    });
-  return (
-    <svg viewBox="0 0 504 220" className="h-auto w-full" role="img" aria-label="Example: stars spread over the day versus most of a day's stars arriving in one hour">
-      <text x={0} y={14} className="fill-muted-foreground font-mono" fontSize={17}>Real: spread over the day</text>
-      {bars(organic, 24, false)}
-      <text x={0} y={132} className="fill-muted-foreground font-mono" fontSize={17}>Bought: most of it in one hour</text>
-      {bars(bought, 142, true)}
-    </svg>
-  );
-}
-
 /** Everything we track, by type: one stacked bar from the latest data. */
 function MixChart({ parts }: { parts: { label: string; value: number }[] }) {
   const total = parts.reduce((n, p) => n + p.value, 0) || 1;
@@ -128,7 +107,7 @@ function CategoryChart({ rows }: { rows: { id: string; label: string; value: num
 function Steps() {
   const steps = [
     ["Count", "Star counts for every tracked repo"],
-    ["Check", "Bought or coordinated stars left out"],
+    ["Check", "Forks, archived, under-50 and blocklisted repos left out"],
     ["Rank", "By growth, adjusted for size"],
     ["Publish", "Lists, radars and item pages"],
   ];
@@ -182,11 +161,22 @@ export default function AboutPage() {
 
         <Section
           n="02"
-          heading="Real stars only"
-          text="Some projects buy stars. We check the fastest risers for sudden bursts, brand new accounts and coordinated starring, and keep them out of the rankings."
+          heading="What we leave out"
+          text="Repo rankings leave out forks, archived projects, repos under 50 stars and anything matching our content blocklist. We do not check whether stars were bought."
         >
-          <BurstChart />
-          <p className="mt-3 font-mono text-xs text-muted-foreground">Example. Flagged projects stay visible behind &quot;Show flagged&quot;.</p>
+          <ul className="divide-y divide-border text-sm">
+            {[
+              ["Forks", "Repositories forked from another project"],
+              ["Archived repositories", "Projects marked archived on GitHub"],
+              ["Under 50 stars", "Repositories below the 50-star minimum"],
+              ["Blocklist matches", "Names or descriptions matching adult content, piracy, game cheats or malware"],
+            ].map(([rule, detail]) => (
+              <li key={rule} className="py-3 first:pt-0 last:pb-0">
+                <p className="font-medium text-foreground">{rule}</p>
+                <p className="mt-0.5 text-muted-foreground">{detail}</p>
+              </li>
+            ))}
+          </ul>
         </Section>
 
         <Section

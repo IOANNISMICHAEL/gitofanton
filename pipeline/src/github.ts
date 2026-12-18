@@ -37,7 +37,7 @@ type RawMeta = {
   nameWithOwner: string
   description: string | null
   primaryLanguage: { name: string } | null
-  repositoryTopics: { nodes: { topic: { name: string } }[] }
+  repositoryTopics: { nodes: ({ topic: { name: string } | null } | null)[] | null } | null
   licenseInfo: { spdxId: string } | null
   homepageUrl: string | null
   stargazerCount: number
@@ -56,7 +56,7 @@ function toMeta(r: RawMeta): RepoMeta {
     fullName: r.nameWithOwner,
     description: r.description,
     language: r.primaryLanguage?.name ?? null,
-    topics: r.repositoryTopics.nodes.map((n) => n.topic.name),
+    topics: (r.repositoryTopics?.nodes ?? []).map((n) => n?.topic?.name).filter((t): t is string => !!t),
     license: r.licenseInfo?.spdxId && r.licenseInfo.spdxId !== 'NOASSERTION' ? r.licenseInfo.spdxId : null,
     homepage: r.homepageUrl || null,
     avatarUrl: r.owner?.avatarUrl ?? null,
@@ -188,37 +188,6 @@ export async function benchmarkSnapshotQuery(nodeIds: string[]) {
   log('benchmark: 100-repo lookup ms', out)
 }
 
-type RawStargazer = { starredAt: string; node: { databaseId: number; createdAt: string; repositories: { totalCount: number }; followers: { totalCount: number } } | null }
-
-/**
- * Most recent stargazers of a repo, newest first, with the account facts the fake-star checks need.
- * Pages back (100 per request, up to maxPages) while stars are still newer than `since`.
- */
-export async function fetchRecentStargazers(nodeId: string, since: number, maxPages: number) {
-  const out: { id: number; starredAt: string; createdAt: string; repos: number; followers: number }[] = []
-  let after: string | null = null
-  for (let page = 0; page < maxPages; page++) {
-    const data: { node: { stargazers: { edges: RawStargazer[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } } } | null } = await graphql(
-      `query($id: ID!, $after: String) { rateLimit { cost remaining }
-        node(id: $id) { ... on Repository {
-          stargazers(first: 100, after: $after, orderBy: { field: STARRED_AT, direction: DESC }) {
-            edges { starredAt node { databaseId createdAt repositories(privacy: PUBLIC) { totalCount } followers { totalCount } } }
-            pageInfo { hasNextPage endCursor }
-          } } } }`,
-      { id: nodeId, after },
-    )
-    const conn = data.node?.stargazers
-    if (!conn) break
-    for (const e of conn.edges) {
-      if (e.node) out.push({ id: e.node.databaseId, starredAt: e.starredAt, createdAt: e.node.createdAt, repos: e.node.repositories.totalCount, followers: e.node.followers.totalCount })
-    }
-    const oldest = conn.edges.at(-1)?.starredAt
-    if (!conn.pageInfo.hasNextPage || !oldest || Date.parse(oldest) < since) break
-    after = conn.pageInfo.endCursor
-  }
-  return out
-}
-
 export const restStats = { requests: 0, remaining: -1 }
 
 /**
@@ -256,11 +225,11 @@ export async function searchCount(q: string): Promise<number> {
 }
 
 export async function searchPage(q: string, after: string | null): Promise<{ repos: RepoMeta[]; next: string | null }> {
-  const data = await graphql<{ search: { nodes: (RawMeta | Record<string, never>)[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } } }>(
+  const data = await graphql<{ search: { nodes: (RawMeta | Record<string, never> | null)[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } } }>(
     `query($q: String!, $after: String) { rateLimit { cost remaining }
       search(query: $q, type: REPOSITORY, first: 100, after: $after) { nodes { ...M } pageInfo { hasNextPage endCursor } } }`,
     { q, after },
   )
-  const repos = data.search.nodes.filter((n): n is RawMeta => 'databaseId' in n && !!n.databaseId).map(toMeta)
+  const repos = data.search.nodes.filter((n): n is RawMeta => !!n && 'databaseId' in n && !!n.databaseId).map(toMeta)
   return { repos, next: data.search.pageInfo.hasNextPage ? data.search.pageInfo.endCursor : null }
 }

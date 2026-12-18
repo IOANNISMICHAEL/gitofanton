@@ -1,6 +1,7 @@
 // History backfill (PLAN v2 M16): daily stars for the last BACKFILL_DAYS from GitHub's star dates, for
 // the ~2,000 repos people see on the site, so week and month lists and growth charts fill in before
 // our own daily history covers them. Spread over several discover runs to stay inside the free limits.
+// Not scheduled: GitHub restricts GraphQL stargazers queries (FORBIDDEN), which would mark repos done with no data.
 import { BACKFILL_DAYS, BACKFILL_MAX_PAGES_PER_REPO, BACKFILL_PAGES_PER_RUN, BACKFILL_REPOS, BACKFILL_WRITES_PER_RUN, DAILY_MIN_STARS } from './config.ts'
 import { d1BulkWrite, kvGet, kvPut, writeBudgetLeft } from './cf.ts'
 import { fetchStarDates } from './github.ts'

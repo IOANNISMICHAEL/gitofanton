@@ -1,9 +1,8 @@
-// Trust layer (PLAN v2 §7): content blocklist and fake-star checks.
+// Trust layer (PLAN v2 §7): content blocklist and pure fake-star check helpers.
 //
-// Checks run on the repos people actually see (top of the lists and the radar) plus any big burst,
-// at most TRUST_CHECKS_PER_RUN per run; a verdict is kept TRUST_RECHECK_HOURS before re-checking.
-// Flag = new-account stargazers, coordinated stars, or burst + no engagement (burst alone is often
-// a Hacker News front page).
+// The stargazer-based checks below are not called during runs (GitHub restricts stargazer lists to
+// repo admins and returns FORBIDDEN); only the blocklist and stored verdicts apply until the checks
+// are rebuilt on daily history.
 import { readFileSync } from 'node:fs'
 import type { Scored } from './score.ts'
 

@@ -62,6 +62,24 @@ export async function step<T>(name: string, fn: () => Promise<T>): Promise<T> {
 
 export const stepTimings = () => ({ ...timings })
 
+/** Log a non-fatal step failure with a public GitHub Actions `::warning::` annotation naming the step. */
+export function warnStep(name: string, e: unknown) {
+  console.error(e)
+  const raw = String(e instanceof Error ? e.message : e).replace(/\s+/g, ' ')
+  const msg = raw.startsWith(`[${name}]`) ? raw : `[${name}] ${raw}`
+  console.log(`::warning::${msg.slice(0, 900)}`)
+}
+
+/** Run `step(name, fn)`, returning `fallback` after a `::warning::` annotation if it fails. */
+export async function optionalStep<T>(name: string, fn: () => Promise<T>, fallback: T): Promise<T> {
+  try {
+    return await step(name, fn)
+  } catch (e) {
+    warnStep(name, e)
+    return fallback
+  }
+}
+
 export function log(msg: string, data?: Record<string, unknown>) {
   console.log(data ? `${msg} ${JSON.stringify(data)}` : msg)
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { COUNT_UP_DURATION_MS, countUpValue } from "@/lib/count-up";
 import { formatStars } from "@/lib/data";
 
 /** Renders the final number (no JS, crawlers, reduced motion); counts up from 0 once when it scrolls into view. */
@@ -16,9 +17,9 @@ export function CountUp({ value, format = formatStars }: { value: number; format
       io.disconnect();
       const start = performance.now();
       const tick = (t: number) => {
-        const p = Math.min(1, (t - start) / 1200);
-        setShown(Math.round(value * (1 - Math.pow(1 - p, 3))));
-        if (p < 1) raf = requestAnimationFrame(tick);
+        const elapsed = t - start;
+        setShown(countUpValue(value, elapsed));
+        if (elapsed < COUNT_UP_DURATION_MS) raf = requestAnimationFrame(tick);
       };
       raf = requestAnimationFrame(tick);
     });
