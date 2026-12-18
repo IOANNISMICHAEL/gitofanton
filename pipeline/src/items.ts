@@ -3,13 +3,14 @@
 // (outside public/: only the site build reads it). Lists, radars and search link to these URLs.
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { d1 } from './cf.ts'
+import { d1, D1LimitError } from './cf.ts'
 import { CACHE_DIR, readDayCache, writeDayCache } from './day-cache.ts'
 import type { RepoRow } from './repos.ts'
 import { isEligible, score, type Scored } from './score.ts'
 import { isListed, link, publisherCounts } from './toolbox.ts'
 import type { ToolRead } from './tools.ts'
-import { addDays, chunk, log, utcDay } from './util.ts'
+import { addDays, chunk, log, utcDay, warnStep } from './util.ts'
+import { pageLastmods, readLists, type ItemFields } from './lastmod.ts'
 
 export const ITEM_PAGES = 10_000
 /** Minimum share of the pages per type; unused shares fall to the best of the rest. */
@@ -56,7 +57,9 @@ export type PageData = {
   reg: string | null
   rm: 0 | 1
   path: string | null // file inside the repo (skills, plugins)
+  ch?: string // last real change (lastmod.ts), the sitemap's lastmod; absent until recorded
   hist: [string, number][] // [day, stars gained] from daily_stats, oldest first
+  gaps: string[] // days inside `hist`'s range with no data (missed runs not yet repaired); other days absent from hist gained 1-2 stars
   same: Ref[] // other pages backed by the same repo
   similar: Ref[] // same category and kind, closest in momentum
 }
@@ -159,19 +162,30 @@ async function readHistory(repoIds: number[], since: string) {
  * Finished days change once a day (the rollover, before this step), so each repo's history is read once
  * per UTC day and kept in the pipeline cache. Days the discover job backfills show from the next day.
  */
-export async function readHistoryCached(dir: string, repoIds: number[], now: Date) {
+export async function readHistoryCached(dir: string, repoIds: number[], now: Date, refresh: ReadonlySet<number> = new Set()) {
   const today = utcDay(now)
   const hist = new Map(readDayCache<[number, History][]>(dir, 'history.v1', today) ?? [])
-  const missing = repoIds.filter((id) => !hist.has(id))
+  // `refresh`: repos whose rows the gap fill rewrote this run (bounded by GAP_FILL_CAP).
+  const missing = repoIds.filter((id) => !hist.has(id) || refresh.has(id))
   for (const [id, days] of await readHistory(missing, addDays(today, -HISTORY_DAYS))) hist.set(id, days)
   log('item-pages: history', { repos: repoIds.length, read: missing.length })
   writeDayCache(dir, 'history.v1', today, [...hist])
   return hist
 }
 
-export async function writePages(siteDir: string, sel: ReturnType<typeof selectPages>, now: Date) {
+export type GapInfo = { refresh?: ReadonlySet<number>; gaps?: (repoId: number, since: string) => string[] }
+
+/** page_changes key of a picked page: one per repo or tool. */
+const changeKey = (c: { kind: PageKind; id: number }) => `${c.kind === 'repo' ? 'repo' : 'tool'}:${c.id}`
+
+/**
+ * `dataDir`: the list files already written this run (lists' lastmod). Without it only items get one.
+ * Lastmod never fails the run: without D1 the sitemap falls back to the data time, as before.
+ */
+export async function writePages(siteDir: string, sel: ReturnType<typeof selectPages>, now: Date, gapInfo: GapInfo = {}, dataDir?: string) {
   const repoIds = [...new Set(sel.picked.map((x) => x.c.repo?.id).filter((x): x is number => !!x))]
-  const hist = await readHistoryCached(CACHE_DIR, repoIds, now)
+  const hist = await readHistoryCached(CACHE_DIR, repoIds, now, gapInfo.refresh)
+  const since = addDays(utcDay(now), -HISTORY_DAYS)
 
   const ref = (x: (typeof sel.picked)[number]): Ref => ({ p: x.p, n: x.name, k: x.c.kind, s: x.c.repo?.stars ?? 0, g: x.c.repo?.gain.week ?? 0 })
   const byRepo = new Map<number, (typeof sel.picked)[number][]>()
@@ -228,13 +242,28 @@ export async function writePages(siteDir: string, sel: ReturnType<typeof selectP
       rm: c.tool?.remote ? 1 : 0,
       path: c.tool?.path ?? null,
       hist: r ? (hist.get(r.id) ?? []) : [],
+      gaps: r && gapInfo.gaps ? gapInfo.gaps(r.id, since) : [],
       same,
       similar,
     }
   })
+  let lists: Record<string, string> = {}
+  try {
+    const fields = new Map<string, ItemFields>(sel.picked.map((x, i) => [changeKey(x.c), { d: pages[i].d, c: pages[i].c, pu: pages[i].pu, s: pages[i].s }]))
+    const times = await pageLastmods(fields, dataDir ? readLists(dataDir) : [], now)
+    sel.picked.forEach((x, i) => {
+      const ch = times.items.get(changeKey(x.c))
+      if (ch) pages[i].ch = ch
+    })
+    lists = times.lists
+  } catch (e) {
+    if (e instanceof D1LimitError) throw e // run.ts redeploys the last good data
+    warnStep('lastmod', e)
+  }
   const dir = join(siteDir, '.item-data')
   mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, 'pages.json'), JSON.stringify({ generatedAt: now.toISOString(), pages }))
+  // lists: list file under data/ -> last change. In pages.json because a code deploy reuses only this file.
+  writeFileSync(join(dir, 'pages.json'), JSON.stringify({ generatedAt: now.toISOString(), pages, lists }))
   log('item pages', { pages: pages.length, byKind: Object.fromEntries(['repo', 'skill', 'mcp', 'agent', 'plugin'].map((k) => [k, pages.filter((p) => p.k === k).length])) })
   return pages.length
 }

@@ -12,6 +12,7 @@ import { CLASSIFIER_VERSION } from './classify.ts'
 import type { Category } from './config.ts'
 import type { Scored } from './score.ts'
 import { planSnapshots } from './snapshot.ts'
+import { fillGaps, gapDaysFor } from './gap-fill.ts'
 import { prepareRollover, prevDayShare, rollingTodayGain } from './rollover.ts'
 import { loadState, loadWindows, saveState, saveWindows, type State, type Tracked, type Windows } from './state.ts'
 import { DAY_MS, addDays, chunk, log, mapLimit, optionalStep, step, stepTimings, utcDay } from './util.ts'
@@ -19,11 +20,12 @@ import { writeAll } from './write-json.ts'
 import { countTools, latestDownloads, readToolsCached } from './tools.ts'
 import { writeToolbox } from './toolbox.ts'
 import { writeRadars } from './radar.ts'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
 import { writeSearch } from './search.ts'
 import { writeNews } from './news.ts'
 import { selectPages, writePages, type ItemPaths } from './items.ts'
-import { loadBlocklist, makeBlocker } from './trust.ts'
+import { burstVerdicts, excludedDays, loadBlocklist, makeBlocker, recordSpikes, refreshActivity } from './trust.ts'
+import { recordBestRanks } from './best-ranks.ts'
 
 // The pipeline writes web/public/data; the site build that follows renders pages from it (A2).
 const OUT_DIR = process.env.OUT_DIR ?? 'web/public'
@@ -65,10 +67,14 @@ async function snapshotTiered(state: State, windows: Windows, recentActivity: Ac
   log('snapshot', { tracked: Object.keys(state.repos).length, moving: plan.moving.length, quietChecked: plan.quiet.length, quietTotal: plan.quietTotal, updated: seen.size, removed })
 }
 
-async function rollover(state: State, today: string) {
-  const { day, missed, rows } = prepareRollover(state, today)
+async function rollover(state: State, today: string, windows: Windows, now: Date) {
+  const { day, elapsed, missed, rows } = prepareRollover(state, today)
   await writeDailyStats(rows)
   log('rollover: daily_stats written', { day, rows: rows.length, missed })
+  // Burst-check evidence for the finalized day (windows are still the ones before this day).
+  const hoursAfterMidnight = (now.getTime() - Date.parse(`${today}T00:00:00Z`)) / 3_600_000
+  const spikes = recordSpikes((state.trust ??= {}), rows, windows.sums, { day, elapsed, hoursAfterMidnight, excluded: excludedDays(state.gaps) })
+  log('rollover: burst spikes recorded', { day, spikes, elapsed, hoursAfterMidnight: Math.round(hoursAfterMidnight) })
 
   const lastDay = addDays(today, -1)
   const { rows: sums, historyDays } = await windowSums(addDays(today, -29), addDays(today, -6), lastDay)
@@ -82,18 +88,18 @@ function pickCategory(rule: Category, r: RepoRow): Category {
   return r.category_v === CLASSIFIER_VERSION && r.category ? r.category : 'other'
 }
 
-async function runTrust(state: State, scored: Scored[], overrides: Record<string, { trusted?: boolean }>, nowHour: number) {
-  const records = (state.trust ??= {})
-  // GitHub restricts stargazer lists to repo admins (FORBIDDEN), so no new samples are fetched here.
-  for (const [id, v] of Object.entries(records)) if (nowHour - v.h > 30 * 24) delete records[id]
-  // Apply verdicts to this run's scores (the owner's `trusted` override wins).
+function runTrust(state: State, scored: Scored[], overrides: Record<string, { trusted?: boolean }>, today: string) {
+  const trust = (state.trust ??= {})
+  refreshActivity(trust, state.activity)
+  const { flags, spikes, pending } = burstVerdicts(trust, { today, excluded: excludedDays(state.gaps), lastHour: state.lastHour })
+  // Apply this run's verdicts (the owner's `trusted` override wins).
   let flagged = 0
   for (const r of scored) {
-    const f = overrides[r.fullName]?.trusted ? null : (records[r.id]?.f ?? null)
+    const f = overrides[r.fullName]?.trusted ? null : (flags.get(String(r.id)) ?? null)
     r.flag = f
     if (f) flagged++
   }
-  log('trust', { flagged, records: Object.keys(records).length })
+  log('trust', { flagged, spikes, pending, repos: Object.keys(trust).length })
 }
 
 function track(state: State, metas: RepoMeta[], epochDay: number, nowHour: number) {
@@ -136,7 +142,7 @@ async function main() {
   // 3. First run of a new UTC day finalizes the previous one.
   let reloadWindows = false
   if (state.day !== today) {
-    await step('rollover', () => rollover(state, today))
+    await step('rollover', () => rollover(state, today, windows, now))
     reloadWindows = true
   }
 
@@ -215,12 +221,12 @@ async function main() {
       isFork: !!r.is_fork,
       isArchived: !!t[6] || !!r.is_archived,
       hidden: !!ov.hidden || isBlocked({ fullName: r.full_name, description: r.description }),
-      flag: ov.trusted ? null : (state.trust?.[r.id]?.f ?? null),
+      flag: null, // set by runTrust
     })
   }
 
-  // 7. Trust: apply stored verdicts (PLAN v2 §7).
-  await step('trust', () => runTrust(state, scored, overrides, nowHour))
+  // 7. Trust: judge burst-check evidence again on every run (PLAN v2 §7).
+  await step('trust', async () => runTrust(state, scored, overrides, today))
 
   // 8. Item pages first (lists, radars and search link to them), then the JSON.
   const [tools, downloads] = await step('read-tools', () => Promise.all([readToolsCached(CACHE_DIR), latestDownloads()]))
@@ -239,8 +245,24 @@ async function main() {
     writeRadars(OUT_DIR, scored, tools, downloads, paths)
     writeSearch(OUT_DIR, scored, tools, downloads, paths)
   })
-  await step('item-pages', () => writePages(dirname(OUT_DIR), pages, now))
+  // 8c. Repair days missed runs left wrong from GitHub's star history (capped per run, resumes from state).
+  // Non-fatal: unrepaired days stay marked as gaps on the item pages.
+  const refilled = await optionalStep('gap-fill', () => fillGaps(state, {
+    today,
+    names: new Map(rows.map((r) => [r.id, r.full_name])),
+    pageRepoIds: [...new Set(pages.picked.map((x) => x.c.repo?.id).filter((x): x is number => !!x))],
+  }), new Set<number>())
+  await step('item-pages', () => writePages(dirname(OUT_DIR), pages, now, {
+    refresh: refilled,
+    gaps: (id, since) => gapDaysFor(state.gapFill, id, since),
+  }, join(OUT_DIR, 'data'))) // after every list file is written: lists' lastmod comes from their members
   await step('news', () => writeNews(OUT_DIR, '.cache/pipeline/last-good-data/news.json'))
+
+  // 8c. Best rank ever per list and category (Phase 1 badges). Additive: a failure here never fails the run.
+  // Its own daily share of data's write guard, so later runs' upsert-new and enrich always fit.
+  if (state.bestRanks?.day !== today) state.bestRanks = { day: today, written: 0 }
+  const best = await optionalStep('best-ranks', () => recordBestRanks(scored, tools, downloads, now, today, state.bestRanks!.written), null)
+  if (best) state.bestRanks.written = best.writtenToday
 
   // 9. Persist state (one KV write).
   state.d1 = { day: today, written: d1Usage().writtenToday }

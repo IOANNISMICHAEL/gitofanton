@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { prepareRollover, prevDayShare, rollingTodayGain } from '../src/rollover.ts'
 import { rank, type Scored } from '../src/score.ts'
 import { emptyState, type State, type Tracked } from '../src/state.ts'
-import { BURST_MIN_DAY_GAIN } from '../src/trust.ts'
+import { BURST_MIN_DAY_GAIN } from '../src/config.ts'
 import { gunzipJson, gzipJson } from '../src/util.ts'
 
 const tracked = (stars: number, forks: number, startStars: number, startForks: number): Tracked => [

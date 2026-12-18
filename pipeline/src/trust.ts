@@ -1,37 +1,15 @@
-// Trust layer (PLAN v2 §7): content blocklist and pure fake-star check helpers.
+// Trust layer (PLAN v2 §7): content blocklist and the fake-star burst check.
 //
-// The stargazer-based checks below are not called during runs (GitHub restricts stargazer lists to
-// repo admins and returns FORBIDDEN); only the blocklist and stored verdicts apply until the checks
-// are rebuilt on daily history.
+// GitHub restricts stargazer lists to repo admins (FORBIDDEN), so the check uses only data the pipeline
+// already has: each finalized day's star and fork gain (snapshots) and GH Archive issue/PR/push counts.
+// Evidence is recorded at the day rollover and judged again on every run (see config.ts BURST_*).
 import { readFileSync } from 'node:fs'
-import type { Scored } from './score.ts'
-
-export const TRUST_CHECKS_PER_RUN = 15
-export const STARGAZER_PAGES_FOR_BURST = 5 // up to 500 stargazers, enough to cover the whole day for most bursts
-export const TRUST_RECHECK_HOURS = 72
-export const BURST_MIN_DAY_GAIN = 200
-export const BURST_MIN_WEEK_GAIN = 1000
-export const BURST_SHARE = 0.6 // > 60% of the day's stars within one hour
-export const NO_ENGAGEMENT_RATIO = 50 // stars per fork gained over the week
-export const NEW_ACCOUNT_SHARE = 0.5
-export const NEW_ACCOUNT_DAYS = 30
-export const COORDINATED_SHARE = 0.3 // share of the smaller stargazer sample seen on the other repo
-export const COORDINATED_MIN_SHARED = 10
-
-export type Stargazer = { id: number; starredAt: string; createdAt: string; repos: number; followers: number }
-
-/**
- * Kept in pipeline state per checked repo. s = ids of sampled stargazers whose account was under
- * YOUNG_ACCOUNT_DAYS old when they starred: real fans of one project often star its siblings too,
- * but the same set of young accounts showing up on unrelated repos is a campaign.
- */
-export type TrustRecord = { h: number; f: string | null; s: number[] }
-export const YOUNG_ACCOUNT_DAYS = 90
-
-export const youngIds = (sample: Stargazer[]) =>
-  sample.slice(0, 100).filter((s) => Date.parse(s.starredAt) - Date.parse(s.createdAt) < YOUNG_ACCOUNT_DAYS * 24 * HOUR_MS).map((s) => s.id)
-
-const HOUR_MS = 3_600_000
+import {
+  BURST_BASELINE_MULTIPLE, BURST_KEEP_DAYS, BURST_LATE_ROLLOVER_HOURS, BURST_MIN_DAY_GAIN, BURST_STARS_PER_ACTIVITY, BURST_STARS_PER_FORK,
+} from './config.ts'
+import type { DailyStatsRow } from './rollover.ts'
+import type { State, Windows } from './state.ts'
+import { addDays } from './util.ts'
 
 // ---------- blocklist ----------
 
@@ -49,92 +27,108 @@ export function makeBlocker(b: Blocklist) {
     repos.has(r.fullName.toLowerCase()) || re.test(r.fullName.replace(/[-_./]/g, ' ')) || (!!r.description && re.test(r.description))
 }
 
-// ---------- fake-star checks (pure) ----------
+// ---------- burst check (pure) ----------
 
-const HOUR = 3_600_000
-const pct = (x: number) => `${Math.round(x * 100)}%`
+/** One finalized day on which a repo gained far more stars than usual. Kept in state.trust by repo id. */
+export type Spike = {
+  d: string // UTC day
+  s: number // stars gained that day
+  f: number // forks gained that day
+  a: number // GH Archive issues, PRs and pushes that day
+  b: number // average daily stars over the 30 days before
+}
 
-/** Largest number of stars inside any 60-minute window. */
-export function busiestHour(times: number[]): number {
-  const t = [...times].sort((a, b) => a - b)
-  let best = 0
-  for (let i = 0, j = 0; i < t.length; i++) {
-    while (t[i] - t[j] > HOUR) j++
-    best = Math.max(best, i - j + 1)
+/** Days whose totals are not one real day: catch-up (lump) days and the missed days before them (which may be filled late). */
+export function excludedDays(gaps: Record<string, string[]> | undefined): Set<string> {
+  const out = new Set<string>()
+  for (const [day, missed] of Object.entries(gaps ?? {})) {
+    out.add(day)
+    for (const m of missed) out.add(m)
   }
-  return best
+  return out
 }
 
-export function judge(r: Scored, sample: Stargazer[], now: Date): { reason: string | null; signals: string[] } {
-  const signals: string[] = []
-  const dayStart = Date.parse(`${now.toISOString().slice(0, 10)}T00:00:00Z`)
-
-  // 1. Burst: share of today's stars that arrived in the busiest hour. If the sample doesn't reach back to
-  // midnight (> 500 stars today) the share is understated, so this errs towards not flagging.
-  const today = sample.map((s) => Date.parse(s.starredAt)).filter((t) => t >= dayStart)
-  const burst = r.gain.today >= BURST_MIN_DAY_GAIN && today.length >= 30 && busiestHour(today) / r.gain.today > BURST_SHARE
-  if (burst) signals.push(`Burst: ${pct(busiestHour(today) / r.gain.today)} of today's stars arrived within one hour`)
-
-  // 2. No engagement: many stars per fork and no commits or issue/PR activity in 7 days.
-  const ratio = r.gain.week / Math.max(1, r.forks.week)
-  const stale = !r.pushedAt || now.getTime() - Date.parse(r.pushedAt) > 7 * 24 * HOUR
-  const noEngagement = r.gain.week >= 100 && ratio > NO_ENGAGEMENT_RATIO && stale && r.activity7 === 0
-  if (noEngagement) signals.push(`No engagement: ${Math.round(ratio)} stars per fork and no commits or issues in 7 days`)
-
-  // 3. New accounts: most recent stargazers are brand-new, empty accounts (first 100 only).
-  const recent = sample.slice(0, 100)
-  const fresh = recent.filter(
-    (s) => Date.parse(s.starredAt) - Date.parse(s.createdAt) < NEW_ACCOUNT_DAYS * 24 * HOUR && s.repos === 0 && s.followers < 2,
-  )
-  const newAccounts = recent.length >= 30 && fresh.length / recent.length > NEW_ACCOUNT_SHARE
-  if (newAccounts) signals.push(`New accounts: ${pct(fresh.length / recent.length)} of recent stargazers are new, empty accounts`)
-
-  const reason = newAccounts ? signals[signals.length - 1] : burst && noEngagement ? signals.join('; ') : null
-  return { reason, signals }
+/**
+ * Called right after prepareRollover with the rows it returned. Records spikes on the finalized day,
+ * unless that day's totals cover more than one day: a rollover after missed days (elapsed > 1), a
+ * rollover late in the next day (its snapshot already counts hours of the next day), or a gap day.
+ */
+export function recordSpikes(
+  trust: Record<string, Spike[]>,
+  rows: DailyStatsRow[],
+  sums: Windows['sums'],
+  opts: { day: string; elapsed: number; hoursAfterMidnight: number; excluded: Set<string> },
+): number {
+  if (opts.elapsed !== 1 || opts.hoursAfterMidnight > BURST_LATE_ROLLOVER_HOURS || opts.excluded.has(opts.day)) return 0
+  let recorded = 0
+  for (const [id, day, stars, forks, pushes, issues] of rows) {
+    if (day !== opts.day || stars < BURST_MIN_DAY_GAIN) continue
+    const baseline = (sums[id]?.[1] ?? 0) / 30
+    if (stars < BURST_BASELINE_MULTIPLE * baseline) continue
+    // State from before step 9 may still hold an old verdict object here: replace it.
+    if (!Array.isArray(trust[id])) trust[id] = []
+    const list = trust[id]
+    const spike: Spike = { d: day, s: stars, f: forks, a: pushes + issues, b: Math.round(baseline * 10) / 10 }
+    const i = list.findIndex((x) => x.d === day)
+    if (i >= 0) list[i] = spike
+    else list.push(spike)
+    recorded++
+  }
+  return recorded
 }
 
-/** Pairs of checked repos (different owners) whose young-account stargazers overlap heavily. */
-export function coordinated(records: Record<string, TrustRecord>, names: Map<string, string>): Map<string, string> {
-  const out = new Map<string, string>()
-  const owner = (fullName?: string) => fullName?.split('/')[0].toLowerCase()
-  const entries = Object.entries(records).filter(([, r]) => r.s.length >= COORDINATED_MIN_SHARED)
-  const sets = entries.map(([id, r]) => [id, new Set(r.s)] as const)
-  for (let i = 0; i < sets.length; i++) {
-    for (let j = i + 1; j < sets.length; j++) {
-      const [a, sa] = sets[i]
-      const [b, sb] = sets[j]
-      if (owner(names.get(a)) && owner(names.get(a)) === owner(names.get(b))) continue
-      const [small, large] = sa.size <= sb.size ? [sa, sb] : [sb, sa]
-      let shared = 0
-      for (const x of small) if (large.has(x)) shared++
-      if (shared >= COORDINATED_MIN_SHARED && shared / small.size >= COORDINATED_SHARE) {
-        const share = pct(shared / small.size)
-        const msg = (other: string) => `Coordinated: ${shared} new accounts starring it also starred ${names.get(other) ?? 'another tracked repo'} (${share})`
-        if (!out.has(a)) out.set(a, msg(b))
-        if (!out.has(b)) out.set(b, msg(a))
+/** GH Archive activity that arrived after the rollover still counts while its day is held in state. */
+export function refreshActivity(trust: Record<string, Spike[]>, activity: State['activity']) {
+  for (const [id, list] of Object.entries(trust)) {
+    if (!Array.isArray(list)) continue
+    for (const sp of list) {
+      const a = activity[sp.d]?.[id]
+      if (a) sp.a = Math.max(sp.a, a[2] + a[3])
+    }
+  }
+}
+
+/** Why a spike is a burst, or null. Explainable: big jump, almost no forks, almost no activity. */
+export function judgeSpike(sp: Spike): string | null {
+  if (sp.s < BURST_MIN_DAY_GAIN || sp.s < BURST_BASELINE_MULTIPLE * sp.b) return null
+  if (sp.f * BURST_STARS_PER_FORK >= sp.s || sp.a * BURST_STARS_PER_ACTIVITY >= sp.s) return null
+  const usual = sp.b >= 1 ? ` (${Math.round(sp.s / sp.b)}× its usual day)` : ''
+  return `Burst: +${sp.s} stars on ${sp.d}${usual} with ${sp.f} new fork${sp.f === 1 ? '' : 's'} and ${sp.a} issues, PRs or pushes`
+}
+
+/**
+ * Runs every run. Prunes state.trust (old stargazer-check verdicts, spikes older than BURST_KEEP_DAYS,
+ * spikes on gap or catch-up days) and returns repo id → reason for repos flagged now. A spike is judged
+ * only once GH Archive has processed its whole day, so late activity can't make it look idle.
+ */
+export function burstVerdicts(
+  trust: Record<string, unknown>,
+  opts: { today: string; excluded: Set<string>; lastHour: string | null },
+): { flags: Map<string, string>; spikes: number; pending: number } {
+  const oldest = addDays(opts.today, -BURST_KEEP_DAYS)
+  const flags = new Map<string, string>()
+  let spikes = 0
+  let pending = 0
+  for (const [id, value] of Object.entries(trust)) {
+    if (!Array.isArray(value)) {
+      delete trust[id] // verdict of the removed stargazer checks
+      continue
+    }
+    const list = (value as Spike[]).filter((sp) => sp.d >= oldest && !opts.excluded.has(sp.d)).sort((a, b) => a.d.localeCompare(b.d))
+    if (!list.length) {
+      delete trust[id]
+      continue
+    }
+    trust[id] = list
+    spikes += list.length
+    for (const sp of list) {
+      if (!opts.lastHour || opts.lastHour < `${sp.d}T23`) {
+        pending++
+        continue
       }
+      const reason = judgeSpike(sp)
+      if (reason) flags.set(id, reason) // sorted by day, so the most recent flagged spike wins
     }
   }
-  return out
-}
-
-/** Which visible repos to check this run: most visible first, skipping fresh verdicts. */
-export function pickCandidates(visible: Scored[][], all: Scored[], records: Record<string, TrustRecord>, nowHour: number): Scored[] {
-  const seen = new Set<number>()
-  const out: Scored[] = []
-  const bursts = all.filter((r) => r.gain.today >= BURST_MIN_DAY_GAIN || r.gain.week >= BURST_MIN_WEEK_GAIN)
-  // Interleave the visible lists so each contributes its top items first.
-  const queues = [bursts, ...visible].map((l) => [...l])
-  while (out.length < TRUST_CHECKS_PER_RUN && queues.some((q) => q.length)) {
-    for (const q of queues) {
-      const r = q.shift()
-      if (!r || seen.has(r.id)) continue
-      seen.add(r.id)
-      const rec = records[r.id]
-      if (rec && nowHour - rec.h < TRUST_RECHECK_HOURS) continue
-      out.push(r)
-      if (out.length >= TRUST_CHECKS_PER_RUN) break
-    }
-  }
-  return out
+  return { flags, spikes, pending }
 }

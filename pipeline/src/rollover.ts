@@ -9,7 +9,8 @@ export type DailyStatsRow = [number, string, number, number, number, number]
  * Finalize `state.day` when rolling over to `today`:
  * - writes the full accumulated gain onto `state.day` so 7d/30d sums lose no stars;
  * - divides `prevDay` by `elapsed` days so a multi-day catch-up lump does not inflate rolling "today";
- * - records any missed intermediate UTC days under `state.gaps[state.day]` and resets day baselines.
+ * - records any missed intermediate UTC days under `state.gaps[state.day]`, queues their star-history repair
+ *   under `state.gapFill[state.day]`, and resets day baselines.
  */
 export function prepareRollover(state: State, today: string): {
   day: string
@@ -38,7 +39,13 @@ export function prepareRollover(state: State, today: string): {
     t[4] = t[2]
   }
   state.prevDay = prevDay
-  if (missed.length) (state.gaps ??= {})[day] = missed
+  if (missed.length) {
+    (state.gaps ??= {})[day] = missed
+    // Star-history repair (gap-fill.ts): only repos with a lump row can be wrong; the rest gained under
+    // DAILY_MIN_STARS on every one of these days. Biggest lumps first.
+    const queue = [...rows].sort((a, b) => b[2] - a[2] || a[0] - b[0]).map((r) => r[0])
+    ;(state.gapFill ??= {})[day] = { days: [day, ...missed], missed, queue, failed: [] }
+  }
   return { day, elapsed, missed, rows, prevDay }
 }
 

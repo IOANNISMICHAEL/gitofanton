@@ -193,7 +193,7 @@ export function ItemPage({ kind, path }: { kind: PageKind; path: string[] }) {
             {p.repo ? (
               <NeonCard as="section" className="p-5">
                 <h2 className="mb-3 font-display text-2xl text-foreground text-glow">Star growth</h2>
-                <GrowthChart hist={p.hist} today={p.g.today} asOf={asOf} />
+                <GrowthChart hist={p.hist} gaps={p.gaps} today={p.g.today} asOf={asOf} />
               </NeonCard>
             ) : null}
             {p.t.length ? (

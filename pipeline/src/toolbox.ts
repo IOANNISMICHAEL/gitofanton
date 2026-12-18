@@ -17,7 +17,7 @@ export const BULK_PUBLISHER = 50 // MCP namespaces publishing more servers than 
 export const BULK_MIN_STARS = 10
 export const BULK_MIN_DOWNLOADS = 100
 
-type Entry = { t: ToolRead; repo?: Scored; dl?: number }
+export type Entry = { t: ToolRead; repo?: Scored; dl?: number }
 
 export type ToolItem = {
   id: number
@@ -76,7 +76,15 @@ export const TOOL_SORTS = ['trending', 'stars', 'downloads', 'newest', 'updated'
 export type ToolSort = (typeof TOOL_SORTS)[number]
 export const sortsFor = (list: ToolboxList): ToolSort[] => TOOL_SORTS.filter((s) => s !== 'downloads' || list === 'mcp')
 
-const CATEGORY_FILE_SIZE = 20 // category pages show the first few of each toolbox list
+export const CATEGORY_FILE_SIZE = 20 // category pages show the first few of each toolbox list
+
+/** A toolbox list's listed items, before sorting: what every sort of that list ranks. */
+export function listEntries(list: ToolboxList, tools: ToolRead[], downloads: Map<number, number>, repos: Map<number, Scored>, publishers = publisherCounts(tools)): Entry[] {
+  return tools
+    .filter((t) => TYPES[list].includes(t.type))
+    .map((t) => ({ t, repo: t.repo_id ? repos.get(t.repo_id) : undefined, dl: downloads.get(t.id) }))
+    .filter((x) => isListed(x.t, x.repo, x.dl, publishers) && !x.repo?.flag)
+}
 
 export function rankTools(items: Entry[], sort: ToolSort) {
   const g = (x: Entry) => x.repo?.gain.week ?? 0
@@ -136,10 +144,7 @@ export function writeToolbox(outDir: string, tools: ToolRead[], downloads: Map<n
     files++
   }
   for (const list of TOOLBOX_LISTS) {
-    const items: Entry[] = tools
-      .filter((t) => TYPES[list].includes(t.type))
-      .map((t) => ({ t, repo: t.repo_id ? repos.get(t.repo_id) : undefined, dl: downloads.get(t.id) }))
-      .filter((x) => isListed(x.t, x.repo, x.dl, publishers) && !x.repo?.flag)
+    const items = listEntries(list, tools, downloads, repos, publishers)
     counts[list] = items.length
     for (const sort of sortsFor(list)) {
       const ranked = rankTools(items, sort)

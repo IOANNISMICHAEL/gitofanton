@@ -30,7 +30,9 @@ export type PageData = {
   reg: string | null;
   rm: 0 | 1;
   path: string | null;
+  ch?: string; // last real change (pipeline/src/lastmod.ts): the sitemap's lastmod
   hist: [string, number][];
+  gaps?: string[]; // days with no data from a missed run (absent in data written before phase 0 step 8)
   same: Ref[];
   similar: Ref[];
 };
@@ -38,21 +40,23 @@ export type PageData = {
 /** Shown when a build has no pipeline data (CI's no-data build): one placeholder page per route. */
 export const PLACEHOLDER = "_";
 
-let cache: { generatedAt: string; pages: PageData[]; byPath: Map<string, PageData> } | null = null;
+let cache: { generatedAt: string; pages: PageData[]; lists: Record<string, string>; byPath: Map<string, PageData> } | null = null;
 
 function load() {
   if (cache) return cache;
   try {
-    const j = JSON.parse(readFileSync(join(process.cwd(), ".item-data", "pages.json"), "utf8")) as { generatedAt: string; pages: PageData[] };
-    cache = { ...j, byPath: new Map(j.pages.map((p) => [p.p, p])) };
+    const j = JSON.parse(readFileSync(join(process.cwd(), ".item-data", "pages.json"), "utf8")) as { generatedAt: string; pages: PageData[]; lists?: Record<string, string> };
+    cache = { ...j, lists: j.lists ?? {}, byPath: new Map(j.pages.map((p) => [p.p, p])) };
   } catch {
-    cache = { generatedAt: new Date(0).toISOString(), pages: [], byPath: new Map() };
+    cache = { generatedAt: new Date(0).toISOString(), pages: [], lists: {}, byPath: new Map() };
   }
   return cache;
 }
 
 export const allPages = () => load().pages;
 export const pagesGeneratedAt = () => load().generatedAt;
+/** List file under data/ (e.g. "lists/trending/week/all.json") -> its last real change. */
+export const listsChangedAt = () => load().lists;
 
 /** generateStaticParams for one kind: { path: ["owner", "name", ...] }. */
 export function pageParams(kind: PageKind) {

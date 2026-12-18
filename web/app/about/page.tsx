@@ -162,7 +162,7 @@ export default function AboutPage() {
         <Section
           n="02"
           heading="What we leave out"
-          text="Repo rankings leave out forks, archived projects, repos under 50 stars and anything matching our content blocklist. We do not check whether stars were bought."
+          text="Repo rankings leave out forks, archived projects, repos under 50 stars and anything matching our content blocklist. A repo whose stars jump in one day with almost no new forks, issues, pull requests or pushes is flagged and left out; Show flagged lists them."
         >
           <ul className="divide-y divide-border text-sm">
             {[
