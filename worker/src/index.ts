@@ -2,6 +2,7 @@ import { BADGE_CACHE, badgeSvg, themeOf } from './badge.ts'
 import { loadCard } from './cards.ts'
 import { record } from './events.ts'
 import { handleMcp } from './mcp.ts'
+import { MAX_SUBSCRIBE_BYTES, subscribe } from './subscribe.ts'
 import { fallback, ogImage, redirectFallback } from './og.ts'
 import { PAGE_CACHE_CONTROL, REDIRECT_CACHE_CONTROL, isRedirect, loadPageEntry, notFoundResponse, renderItemHtml } from './pages.ts'
 import { ITEM_KINDS, LIST_KINDS, clickRoute, githubRepo, normalizePagePath, parseCardPath, parseItemPath } from './paths.ts'
@@ -11,6 +12,8 @@ export interface Env {
   IMAGES: ImagesBinding
   EVENTS?: AnalyticsEngineDataset
   MCP_RATE_LIMITER?: RateLimit
+  DB?: D1Database
+  TURNSTILE_SECRET?: string
 }
 
 const json = (body: unknown, status = 200) =>
@@ -106,6 +109,20 @@ async function click(request: Request, env: Env, url: URL): Promise<Response> {
   return done()
 }
 
+/** POST /api/subscribe: see subscribe.ts. Errors never say whether an address is already on the list. */
+async function subscribeRoute(request: Request, env: Env, url: URL): Promise<Response> {
+  if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405)
+  if (!sameSite(request, url)) return json({ error: 'forbidden' }, 403)
+  const text = await readCapped(request, MAX_SUBSCRIBE_BYTES)
+  if (text === null) return json({ error: 'too_large' }, 413)
+  try {
+    const r = await subscribe(env, text, request.headers.get('cf-connecting-ip'), url.hostname)
+    return json(r.body, r.status)
+  } catch {
+    return json({ error: 'unavailable' }, 503)
+  }
+}
+
 export default {
   async fetch(request, env, ctx): Promise<Response> {
     const url = new URL(request.url)
@@ -125,6 +142,8 @@ export default {
     if (url.pathname === '/mcp') return handleMcp(request, env, url)
 
     if (url.pathname === '/api/click') return click(request, env, url)
+
+    if (url.pathname === '/api/subscribe') return subscribeRoute(request, env, url)
 
     if (url.pathname.startsWith('/api/')) {
       // /api/contact lands in M7.

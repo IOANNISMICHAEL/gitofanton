@@ -2,11 +2,11 @@
 // ("snapshot:<label>"). Nothing goes to web/public, the repo or the public Actions log (it prints the key
 // and which sources worked, never the numbers).
 //
-// Sources: Analytics Engine (badge loads, distinct badged items, preview loads, outbound clicks, MCP calls)
+// Sources: D1 (signups), Analytics Engine (badge loads, distinct badged items, preview loads, outbound clicks, MCP calls)
 // and Cloudflare zone analytics (requests, page views, visitors, top referrers). Zone analytics may be
 // unavailable to the token or the plan: that source is then stored as { error } and read by hand.
 import { pathToFileURL } from 'node:url'
-import { kvPut } from './cf.ts'
+import { d1, kvPut } from './cf.ts'
 import { EVENTS_DATASET } from './counts-dump.ts'
 import { addDays, env, log, readJson, utcDay } from './util.ts'
 
@@ -48,7 +48,20 @@ export function breakdownSql(event: 'badge' | 'mcp', blob: 'blob2' | 'blob3', fr
 }
 
 type Row = Record<string, unknown>
-export type Runner = { sql(q: string): Promise<Row[]>; graphql(q: string, vars: Record<string, unknown>): Promise<Row> }
+export type Runner = {
+  sql(q: string): Promise<Row[]>
+  graphql(q: string, vars: Record<string, unknown>): Promise<Row>
+  /** D1 query (signups). */
+  d1(q: string, params: unknown[]): Promise<Row[]>
+}
+
+export async function collectSignups(run: Runner, from: string, to: string) {
+  const [r] = await run.d1(
+    'SELECT SUM(created_at >= ?1 AND created_at < ?2) AS period, COUNT(*) AS total FROM subscribers WHERE created_at < ?2',
+    [`${from}T00:00:00.000Z`, `${to}T00:00:00.000Z`],
+  )
+  return { period: Number(r?.period ?? 0), totalAtEnd: Number(r?.total ?? 0) }
+}
 
 /** Cap on distinct badged items counted (one row each). */
 export const BADGE_PATH_LIMIT = 10_000
@@ -125,7 +138,7 @@ export async function buildSnapshot(now: Date, p: { from: string; to: string }, 
     events: await attempt('events', () => collectEvents(run, p.from, p.to)),
     traffic: zone ? await attempt('traffic', () => collectTraffic(run, zone, p.from, p.to)) : { error: 'no zone id' },
     referrers: zone ? await attempt('referrers', () => collectReferrers(run, zone, p.from, p.to)) : { error: 'no zone id' },
-    signups: null, // no email list yet (phase 3.4)
+    signups: await attempt('signups', () => collectSignups(run, p.from, p.to)),
   }
 }
 
@@ -134,6 +147,9 @@ export async function buildSnapshot(now: Date, p: { from: string; to: string }, 
 const auth = () => ({ authorization: `Bearer ${env('CLOUDFLARE_API_TOKEN')}` })
 
 const liveRunner: Runner = {
+  async d1(q, params) {
+    return (await d1(q, params)).results ?? []
+  },
   async sql(q) {
     const res = await fetch(`${API}/accounts/${env('CLOUDFLARE_ACCOUNT_ID')}/analytics_engine/sql`, { method: 'POST', headers: auth(), body: q })
     if (!res.ok) throw new Error(`Analytics Engine SQL API ${res.status}`)
@@ -168,7 +184,7 @@ export async function runSnapshot(now = new Date()) {
   const key = `snapshot:${p.label}`
   await kvPut(key, Buffer.from(JSON.stringify(snap)))
   const ok = (v: unknown) => (v && typeof v === 'object' && 'error' in v ? 'unavailable' : 'ok')
-  log('snapshot stored', { key, events: ok(snap.events), traffic: ok(snap.traffic), referrers: ok(snap.referrers) })
+  log('snapshot stored', { key, events: ok(snap.events), traffic: ok(snap.traffic), referrers: ok(snap.referrers), signups: ok(snap.signups) })
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

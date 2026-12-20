@@ -25,6 +25,11 @@ test('breakdownSql filters by event and caps rows', () => {
 
 function fakeRunner(graphqlFails: boolean): Runner {
   return {
+    async d1(q, params) {
+      assert.match(q, /FROM subscribers/)
+      assert.deepEqual(params, ['2026-12-01T00:00:00.000Z', params[1]])
+      return [{ period: 2, total: 5 }]
+    },
     async sql(q) {
       if (q.includes("blob1 = 'badge'")) return [{ key: 'repo/a/b', n: 5 }, { key: 'repo/c/d', n: 2 }]
       if (q.includes("blob1 = 'mcp'")) return [{ key: 'get_trending', n: 3 }]
@@ -62,7 +67,7 @@ test('buildSnapshot collects events, traffic and outside referrers', async () =>
   })
   assert.deepEqual(s.traffic, { days: 2, requests: 150, pageViews: 60, dailyUniquesSum: 15 })
   assert.deepEqual(s.referrers, [{ host: 'news.ycombinator.com', n: 12 }])
-  assert.equal(s.signups, null)
+  assert.deepEqual(s.signups, { period: 2, totalAtEnd: 5 })
 })
 
 test('buildSnapshot keeps the events when zone analytics is unavailable', async () => {

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { SubscribeForm } from "@/components/subscribe-form";
 
 const footerLinks = {
   Lists: [
@@ -15,6 +16,7 @@ const footerLinks = {
   Site: [
     { name: "Categories", href: "/categories/" },
     { name: "About", href: "/about/" },
+    { name: "Privacy", href: "/privacy/" },
   ],
 };
 
@@ -31,6 +33,9 @@ export function FooterSection() {
               <p className="text-muted-foreground leading-relaxed max-w-xs text-sm">
                 Independent of GitHub. Data from the GitHub API and GH Archive.
               </p>
+              <div className="mt-8">
+                <SubscribeForm />
+              </div>
             </div>
 
             {Object.entries(footerLinks).map(([title, links]) => (

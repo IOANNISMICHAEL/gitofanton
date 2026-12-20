@@ -41,6 +41,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           KV_NAMESPACE_ID: b35469b49bd34a39bd0503d95b7fe52c
+          D1_DATABASE_ID: 30e7cbc9-98e7-49e4-a699-d9c957593600
           SNAPSHOT_FROM: ${{ inputs.from }}
           SNAPSHOT_TO: ${{ inputs.to }}
         run: node pipeline/src/metrics-snapshot.ts
