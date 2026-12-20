@@ -1,10 +1,11 @@
 import React from 'react'
 import { Sequence, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion'
+import { AudioLayer } from '../components/AudioLayer'
 import { EndCard } from '../components/EndCard'
 import { FrameChrome } from '../components/FrameChrome'
 import { SpotlightCard } from '../components/ItemCard'
 import { COLORS, FONTS, FORMAT_KICKER } from '../theme'
-import type { VideoProps } from '../types'
+import { END_CARD_FRAMES, type VideoProps } from '../types'
 
 const IntroSlide: React.FC<{ title: string; subtitle?: string; kicker: string }> = ({ title, subtitle, kicker }) => {
   const frame = useCurrentFrame()
@@ -56,8 +57,16 @@ const IntroSlide: React.FC<{ title: string; subtitle?: string; kicker: string }>
   )
 }
 
-/** 15-second (450 frames @ 30fps) vertical spotlight composition for Hidden Gem, New App, and Category Leader. */
-export const SpotlightVideo: React.FC<VideoProps> = ({ draft }) => {
+/** Vertical spotlight composition for Hidden Gem, New App, and Category Leader (15–30s). */
+export const SpotlightVideo: React.FC<VideoProps> = ({
+  draft,
+  voiceoverFile,
+  voiceoverDurationSec,
+  musicFile,
+}) => {
+  const { durationInFrames } = useVideoConfig()
+  const endCardStart = Math.max(180, durationInFrames - END_CARD_FRAMES)
+  const cardDuration = Math.max(120, endCardStart - 65)
   const kicker = FORMAT_KICKER[draft.format]
   const item = draft.items[0]
   const rankLabel =
@@ -69,19 +78,25 @@ export const SpotlightVideo: React.FC<VideoProps> = ({ draft }) => {
 
   return (
     <FrameChrome kicker={kicker} date={draft.date}>
+      <AudioLayer
+        voiceoverFile={voiceoverFile}
+        voiceoverDurationSec={voiceoverDurationSec}
+        musicFile={musicFile}
+      />
+
       <Sequence from={0} durationInFrames={70}>
         <div style={{ flex: 1, display: 'flex', alignItems: 'center' }}>
           <IntroSlide title={draft.title} subtitle={draft.subtitle} kicker={kicker} />
         </div>
       </Sequence>
 
-      <Sequence from={65} durationInFrames={295}>
+      <Sequence from={65} durationInFrames={cardDuration}>
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
           {item ? <SpotlightCard item={item} startFrame={0} rankLabel={rankLabel} /> : null}
         </div>
       </Sequence>
 
-      <Sequence from={360} durationInFrames={90}>
+      <Sequence from={endCardStart} durationInFrames={END_CARD_FRAMES}>
         <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <EndCard topItem={item} date={draft.date} />
         </div>

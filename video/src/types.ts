@@ -47,6 +47,12 @@ export type PostDraft = {
 
 export type VideoProps = {
   draft: PostDraft
+  /** Relative filename inside the Remotion publicDir for the generated voiceover WAV, if available. */
+  voiceoverFile?: string
+  /** Duration of the generated voiceover WAV in seconds, used by calculateMetadata to size the composition. */
+  voiceoverDurationSec?: number
+  /** Relative filename inside the Remotion publicDir for the background music bed MP3, if available. */
+  musicFile?: string
 }
 
 export const COMPOSITION_ID: Record<PostFormat, string> = {
@@ -62,8 +68,12 @@ export const COMPOSITION_ID: Record<PostFormat, string> = {
 export const VIDEO_WIDTH = 1080
 export const VIDEO_HEIGHT = 1920
 export const VIDEO_FPS = 30
-export const SPOTLIGHT_FRAMES = 450 // 15s
-export const COUNTDOWN_FRAMES = 540 // 18s
+export const SPOTLIGHT_FRAMES = 450 // 15s default
+export const COUNTDOWN_FRAMES = 540 // 18s default
+export const MIN_DURATION_FRAMES = 450 // 15s minimum
+export const MAX_DURATION_FRAMES = 900 // 30s maximum
+export const VOICEOVER_START_FRAME = 10 // ~0.33s lead-in before narration starts
+export const END_CARD_FRAMES = 90 // 3s end card
 
 export const SAMPLE_DRAFT: PostDraft = {
   date: '2026-12-21',

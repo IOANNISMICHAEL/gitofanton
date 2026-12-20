@@ -1,11 +1,12 @@
 import React from 'react'
 import { Sequence, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion'
+import { AudioLayer } from '../components/AudioLayer'
 import { EndCard } from '../components/EndCard'
 import { FrameChrome } from '../components/FrameChrome'
 import { AnimatedCounter, CompactItemRow, RankBadge } from '../components/ItemCard'
 import { Sparkline } from '../components/Sparkline'
 import { COLORS, FONTS, FORMAT_KICKER, fmtNumber } from '../theme'
-import type { VideoProps } from '../types'
+import { END_CARD_FRAMES, type VideoProps } from '../types'
 
 const ListIntro: React.FC<{ title: string; subtitle?: string; kicker: string; starsToday?: number; totalGain: number }> = ({
   title,
@@ -91,8 +92,16 @@ const ListIntro: React.FC<{ title: string; subtitle?: string; kicker: string; st
   )
 }
 
-/** 18-second (540 frames @ 30fps) vertical countdown composition for Top 5 Trending, Biggest Climbers, Weekly Recap, New Entries. */
-export const CountdownVideo: React.FC<VideoProps> = ({ draft }) => {
+/** Vertical countdown composition for Top 5 Trending, Biggest Climbers, Weekly Recap, New Entries (15–30s). */
+export const CountdownVideo: React.FC<VideoProps> = ({
+  draft,
+  voiceoverFile,
+  voiceoverDurationSec,
+  musicFile,
+}) => {
+  const { durationInFrames } = useVideoConfig()
+  const endCardStart = Math.max(180, durationInFrames - END_CARD_FRAMES)
+  const boardDuration = Math.max(120, endCardStart - 65)
   const kicker = FORMAT_KICKER[draft.format]
   const items = draft.items.slice(0, 5)
   const top = items[0]
@@ -103,6 +112,12 @@ export const CountdownVideo: React.FC<VideoProps> = ({ draft }) => {
 
   return (
     <FrameChrome kicker={kicker} date={draft.date}>
+      <AudioLayer
+        voiceoverFile={voiceoverFile}
+        voiceoverDurationSec={voiceoverDurationSec}
+        musicFile={musicFile}
+      />
+
       {/* Intro: 0..70 */}
       <Sequence from={0} durationInFrames={70}>
         <div style={{ flex: 1, display: 'flex', alignItems: 'center' }}>
@@ -116,8 +131,8 @@ export const CountdownVideo: React.FC<VideoProps> = ({ draft }) => {
         </div>
       </Sequence>
 
-      {/* Main countdown board: 65..450 */}
-      <Sequence from={65} durationInFrames={385}>
+      {/* Main countdown board: 65..endCardStart */}
+      <Sequence from={65} durationInFrames={boardDuration}>
         <div
           style={{
             flex: 1,
@@ -217,8 +232,8 @@ export const CountdownVideo: React.FC<VideoProps> = ({ draft }) => {
         </div>
       </Sequence>
 
-      {/* End card: 450..540 (3s) */}
-      <Sequence from={450} durationInFrames={90}>
+      {/* End card: last 3s */}
+      <Sequence from={endCardStart} durationInFrames={END_CARD_FRAMES}>
         <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <EndCard topItem={headlineItem} date={draft.date} />
         </div>

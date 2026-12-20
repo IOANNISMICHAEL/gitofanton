@@ -64,6 +64,12 @@ jobs:
           path: video/node_modules/.remotion
           key: remotion-browser-${{ runner.os }}-${{ hashFiles('video/pnpm-lock.yaml') }}
 
+      - name: Cache Kokoro TTS model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/kokoro-tts
+          key: kokoro-tts-${{ runner.os }}-onnx-community-Kokoro-82M-v1.0-ONNX-q8-${{ hashFiles('video/pnpm-lock.yaml') }}
+
       - name: Ensure Remotion browser
         run: pnpm --dir video exec remotion browser ensure
 
@@ -78,7 +84,7 @@ jobs:
 
       - name: Render 9:16 MP4 video
         if: steps.draft.outputs.reused != 'true'
-        run: pnpm --dir video exec node render.ts --draft /tmp/post-draft.json --out /tmp/post-video.mp4
+        run: KOKORO_CACHE_DIR="$HOME/.cache/kokoro-tts" pnpm --dir video exec node render.ts --draft /tmp/post-draft.json --out /tmp/post-video.mp4
 
       - name: Publish draft, video, and featured history to KV
         if: steps.draft.outputs.reused != 'true'
