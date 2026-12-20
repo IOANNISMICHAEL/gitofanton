@@ -3,6 +3,7 @@ import { loadCard } from './cards.ts'
 import { record } from './events.ts'
 import { handleIcon } from './icon.ts'
 import { handleMcp } from './mcp.ts'
+import { handlePostApi, handlePostMedia } from './posts.ts'
 import { MAX_SUBSCRIBE_BYTES, subscribe } from './subscribe.ts'
 import { fallback, ogImage, redirectFallback } from './og.ts'
 import { PAGE_CACHE_CONTROL, REDIRECT_CACHE_CONTROL, isRedirect, loadPageEntry, notFoundResponse, renderItemHtml } from './pages.ts'
@@ -14,6 +15,7 @@ export interface Env {
   EVENTS?: AnalyticsEngineDataset
   MCP_RATE_LIMITER?: RateLimit
   DB?: D1Database
+  STATE?: KVNamespace
   TURNSTILE_SECRET?: string
 }
 
@@ -143,6 +145,10 @@ export default {
     if (url.pathname.startsWith('/icon/')) return handleIcon(request, env, ctx, url, caches.default)
 
     if (url.pathname === '/mcp') return handleMcp(request, env, url)
+
+    if (url.pathname.startsWith('/media/')) return handlePostMedia(request, env, url)
+
+    if (url.pathname.startsWith('/api/posts/')) return handlePostApi(request, env, url)
 
     if (url.pathname === '/api/click') return click(request, env, url)
 

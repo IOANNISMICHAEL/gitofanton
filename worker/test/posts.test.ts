@@ -1,0 +1,246 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import worker from '../src/index.ts'
+import {
+  POST_JSON_CACHE,
+  POST_VIDEO_CACHE,
+  isValidPostDate,
+  parseByteRange,
+  parsePostApiPath,
+  parsePostMediaPath,
+} from '../src/posts.ts'
+
+const ORIGIN = 'https://gitofanton.com'
+
+function setup(kvEntries: Record<string, string | Uint8Array>) {
+  const reads: string[] = []
+  const store = new Map<string, string | Uint8Array>(Object.entries(kvEntries))
+  const STATE = {
+    get: async (key: string, type?: string) => {
+      reads.push(key)
+      const v = store.get(key)
+      if (v === undefined) return null
+      if (type === 'arrayBuffer') {
+        if (typeof v === 'string') {
+          const enc = new TextEncoder().encode(v)
+          return enc.buffer.slice(enc.byteOffset, enc.byteOffset + enc.byteLength)
+        }
+        return v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength)
+      }
+      return typeof v === 'string' ? v : new TextDecoder().decode(v)
+    },
+    list: async ({ prefix = '' }: { prefix?: string } = {}) => ({
+      keys: [...store.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })),
+      list_complete: true,
+    }),
+  }
+  const ASSETS = { fetch: async () => new Response('not found', { status: 404 }) }
+  const IMAGES = {}
+  const ctx = { waitUntil() {}, passThroughOnException() {} }
+  const env = { ASSETS, IMAGES, STATE } as never
+  const call = (path: string, init?: RequestInit) =>
+    worker.fetch(new Request(`${ORIGIN}${path}`, init) as never, env, ctx as never) as unknown as Promise<Response>
+  return { call, reads }
+}
+
+// ---------- Path & range validators ----------
+
+test('isValidPostDate, parsePostApiPath, and parsePostMediaPath enforce strict dates and paths', () => {
+  assert.equal(isValidPostDate('2026-12-21'), true)
+  assert.equal(isValidPostDate('2026-02-29'), false) // 2026 is not a leap year
+  assert.equal(isValidPostDate('2024-02-29'), true)
+  assert.equal(isValidPostDate('2026-13-01'), false)
+  assert.equal(isValidPostDate('2026-1-1'), false)
+
+  assert.deepEqual(parsePostApiPath('/api/posts/2026-12-21'), { kind: 'date', date: '2026-12-21' })
+  assert.deepEqual(parsePostApiPath('/api/posts/latest'), { kind: 'latest' })
+  for (const bad of [
+    '/api/posts/',
+    '/api/posts/featured',
+    '/api/posts/state',
+    '/api/posts/2026-02-30',
+    '/api/posts/2026-12-21/',
+    '/api/posts/../state',
+    '/api/posts/2026-12-21/extra',
+    '/api/posts/2026-12-21.json',
+  ]) {
+    assert.equal(parsePostApiPath(bad), null, bad)
+  }
+
+  assert.equal(parsePostMediaPath('/media/posts/2026-12-21.mp4'), '2026-12-21')
+  for (const bad of [
+    '/media/posts/latest.mp4',
+    '/media/posts/2026-02-30.mp4',
+    '/media/posts/2026-12-21.MP4',
+    '/media/posts/../state.mp4',
+    '/media/posts/2026-12-21',
+    '/media/other/2026-12-21.mp4',
+    '/media/posts/2026-12-21.mp4/extra',
+  ]) {
+    assert.equal(parsePostMediaPath(bad), null, bad)
+  }
+})
+
+test('parseByteRange handles full, open-ended, suffix, and invalid ranges', () => {
+  assert.equal(parseByteRange(null, 100), null)
+  assert.deepEqual(parseByteRange('bytes=0-9', 100), { start: 0, end: 9 })
+  assert.deepEqual(parseByteRange('bytes=0-999', 100), { start: 0, end: 99 })
+  assert.deepEqual(parseByteRange('bytes=50-', 100), { start: 50, end: 99 })
+  assert.deepEqual(parseByteRange('bytes=-10', 100), { start: 90, end: 99 })
+  assert.deepEqual(parseByteRange('bytes=-500', 100), { start: 0, end: 99 })
+
+  for (const bad of [
+    'bytes=100-110',
+    'bytes=50-40',
+    'bytes=0-5, 10-15',
+    'items=0-5',
+    'bytes=-',
+    'bytes=-0',
+    'bytes=abc-def',
+  ]) {
+    assert.equal(parseByteRange(bad, 100), 'invalid', bad)
+  }
+})
+
+// ---------- /api/posts/* routes ----------
+
+test('GET /api/posts/<date> returns KV post JSON with 5-min cache and 404 when missing', async () => {
+  const sample = JSON.stringify({ date: '2026-12-21', format: 'top5-trending', items: [] })
+  const { call, reads } = setup({
+    'post:2026-12-21': sample,
+    state: 'secret-pipeline-state',
+    featured: '[]',
+  })
+
+  const ok = await call('/api/posts/2026-12-21')
+  assert.equal(ok.status, 200)
+  assert.equal(ok.headers.get('content-type'), 'application/json; charset=utf-8')
+  assert.equal(ok.headers.get('cache-control'), POST_JSON_CACHE)
+  assert.equal(await ok.text(), sample)
+
+  // HEAD returns headers and empty body
+  const head = await call('/api/posts/2026-12-21', { method: 'HEAD' })
+  assert.equal(head.status, 200)
+  assert.equal(await head.text(), '')
+
+  // Missing date -> 404
+  const miss = await call('/api/posts/2026-12-22')
+  assert.equal(miss.status, 404)
+
+  // POST rejected -> 405
+  const post = await call('/api/posts/2026-12-21', { method: 'POST' })
+  assert.equal(post.status, 405)
+
+  // Arbitrary KV keys are never queried
+  reads.length = 0
+  for (const probe of ['/api/posts/state', '/api/posts/featured', '/api/posts/2026-02-30', '/api/posts/..%2fstate']) {
+    const r = await call(probe)
+    assert.equal(r.status, 404, probe)
+  }
+  assert.deepEqual(reads, [])
+})
+
+test('GET /api/posts/latest resolves via post:latest and falls back to KV prefix listing', async () => {
+  const d1 = JSON.stringify({ date: '2026-12-20', format: 'new-entries', items: [] })
+  const d2 = JSON.stringify({ date: '2026-12-21', format: 'top5-trending', items: [] })
+
+  // With post:latest pointer
+  const withPtr = setup({
+    'post:latest': JSON.stringify({ date: '2026-12-21' }),
+    'post:2026-12-20': d1,
+    'post:2026-12-21': d2,
+  })
+  const r1 = await withPtr.call('/api/posts/latest')
+  assert.equal(r1.status, 200)
+  assert.equal(r1.headers.get('cache-control'), POST_JSON_CACHE)
+  assert.equal((await r1.json() as { date: string }).date, '2026-12-21')
+
+  // Without post:latest pointer: falls back to listing post:<date> keys
+  const noPtr = setup({
+    'post:2026-12-20': d1,
+    'post:2026-12-21': d2,
+    'post:no1-streak': '{}',
+  })
+  const r2 = await noPtr.call('/api/posts/latest')
+  assert.equal(r2.status, 200)
+  assert.equal((await r2.json() as { date: string }).date, '2026-12-21')
+
+  // Empty KV -> 404
+  const empty = setup({})
+  const r3 = await empty.call('/api/posts/latest')
+  assert.equal(r3.status, 404)
+})
+
+// ---------- /media/posts/<date>.mp4 route ----------
+
+test('GET/HEAD /media/posts/<date>.mp4 serves video/mp4 with Content-Length and HTTP Range support', async () => {
+  const mp4 = new Uint8Array(100)
+  for (let i = 0; i < 100; i++) mp4[i] = i
+
+  const { call, reads } = setup({
+    'postvideo:2026-12-21': mp4,
+    state: 'secret',
+  })
+
+  // Full GET
+  const full = await call('/media/posts/2026-12-21.mp4')
+  assert.equal(full.status, 200)
+  assert.equal(full.headers.get('content-type'), 'video/mp4')
+  assert.equal(full.headers.get('content-length'), '100')
+  assert.equal(full.headers.get('accept-ranges'), 'bytes')
+  assert.equal(full.headers.get('cache-control'), POST_VIDEO_CACHE)
+  assert.deepEqual(new Uint8Array(await full.arrayBuffer()), mp4)
+
+  // HEAD request
+  const head = await call('/media/posts/2026-12-21.mp4', { method: 'HEAD' })
+  assert.equal(head.status, 200)
+  assert.equal(head.headers.get('content-type'), 'video/mp4')
+  assert.equal(head.headers.get('content-length'), '100')
+  assert.equal(head.headers.get('accept-ranges'), 'bytes')
+  assert.equal((await head.arrayBuffer()).byteLength, 0)
+
+  // Partial Range request (Instagram Reels fetcher style)
+  const partial = await call('/media/posts/2026-12-21.mp4', { headers: { range: 'bytes=10-29' } })
+  assert.equal(partial.status, 206)
+  assert.equal(partial.headers.get('content-type'), 'video/mp4')
+  assert.equal(partial.headers.get('content-range'), 'bytes 10-29/100')
+  assert.equal(partial.headers.get('content-length'), '20')
+  const slice = new Uint8Array(await partial.arrayBuffer())
+  assert.equal(slice.length, 20)
+  assert.equal(slice[0], 10)
+  assert.equal(slice[19], 29)
+
+  // Open-ended Range request
+  const openEnd = await call('/media/posts/2026-12-21.mp4', { headers: { range: 'bytes=90-' } })
+  assert.equal(openEnd.status, 206)
+  assert.equal(openEnd.headers.get('content-range'), 'bytes 90-99/100')
+  assert.equal(openEnd.headers.get('content-length'), '10')
+  assert.equal((await openEnd.arrayBuffer()).byteLength, 10)
+
+  // Suffix Range request
+  const suffix = await call('/media/posts/2026-12-21.mp4', { headers: { range: 'bytes=-5' } })
+  assert.equal(suffix.status, 206)
+  assert.equal(suffix.headers.get('content-range'), 'bytes 95-99/100')
+  assert.equal(suffix.headers.get('content-length'), '5')
+
+  // Unsatisfiable Range -> 416
+  const oob = await call('/media/posts/2026-12-21.mp4', { headers: { range: 'bytes=500-600' } })
+  assert.equal(oob.status, 416)
+  assert.equal(oob.headers.get('content-range'), 'bytes */100')
+
+  // Missing video -> 404
+  const missing = await call('/media/posts/2026-12-22.mp4')
+  assert.equal(missing.status, 404)
+
+  // POST rejected -> 405
+  const method = await call('/media/posts/2026-12-21.mp4', { method: 'POST' })
+  assert.equal(method.status, 405)
+
+  // Strict path validation: non-date / traversal paths never touch KV
+  reads.length = 0
+  for (const bad of ['/media/state', '/media/posts/state.mp4', '/media/posts/2026-02-30.mp4', '/media/posts/latest.mp4']) {
+    const r = await call(bad)
+    assert.equal(r.status, 404, bad)
+  }
+  assert.deepEqual(reads, [])
+})

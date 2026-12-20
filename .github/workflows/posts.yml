@@ -1,0 +1,90 @@
+name: posts
+
+# Phase 6 daily distribution draft + 9:16 video generator.
+# Reads public data from https://gitofanton.com/data/, renders a headless Remotion MP4,
+# and writes `post:<date>` + `postvideo:<date>` to KV (then updates `featured` only after
+# both writes succeed). A Multica autopilot reads the public draft for owner approval.
+on:
+  schedule:
+    # Daily at 07:17 UTC (off the hour so GitHub does not drop it; after morning data runs).
+    - cron: '17 7 * * *'
+  workflow_dispatch:
+    inputs:
+      date:
+        description: 'UTC date YYYY-MM-DD (blank = today UTC)'
+        required: false
+        type: string
+      dry_run:
+        description: 'Build draft and render video without writing to KV'
+        required: false
+        default: false
+        type: boolean
+      force:
+        description: 'Rebuild and overwrite an existing post draft for the date'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: posts
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    # Runs only in the public copy (unlimited free minutes); see mirror.yml in the private repo.
+    if: github.repository == 'IOANNISMICHAEL/gitofanton'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      POST_DATE: ${{ inputs.date }}
+      DRY_RUN: ${{ inputs.dry_run }}
+      FORCE: ${{ inputs.force }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            video/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --dir video install --frozen-lockfile
+
+      - name: Cache Chrome Headless Shell
+        uses: actions/cache@v4
+        with:
+          path: video/node_modules/.remotion
+          key: remotion-browser-${{ runner.os }}-${{ hashFiles('video/pnpm-lock.yaml') }}
+
+      - name: Ensure Remotion browser
+        run: pnpm --dir video exec remotion browser ensure
+
+      - name: Build daily post draft
+        id: draft
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # Not secret: resource id, same as wrangler.jsonc and metrics-snapshot.yml.
+          KV_NAMESPACE_ID: b35469b49bd34a39bd0503d95b7fe52c
+        run: node pipeline/src/posts.ts draft --out /tmp/post-draft.json --meta-out /tmp/post-meta.json
+
+      - name: Render 9:16 MP4 video
+        if: steps.draft.outputs.reused != 'true'
+        run: pnpm --dir video exec node render.ts --draft /tmp/post-draft.json --out /tmp/post-video.mp4
+
+      - name: Publish draft, video, and featured history to KV
+        if: steps.draft.outputs.reused != 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # Not secret: resource id, same as wrangler.jsonc and metrics-snapshot.yml.
+          KV_NAMESPACE_ID: b35469b49bd34a39bd0503d95b7fe52c
+        run: node pipeline/src/posts.ts publish --draft /tmp/post-draft.json --video /tmp/post-video.mp4 --meta /tmp/post-meta.json
