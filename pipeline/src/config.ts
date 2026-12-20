@@ -6,6 +6,7 @@ export const RISING_MAX_AGE_DAYS = 90
 export const GEMS_MIN_STARS = 50
 export const GEMS_MAX_STARS = 2000
 export const GEMS_MIN_GAIN_7D = 20
+export const GEMS_MIN_AGE_DAYS = 30 // fake-star lures are days old (2026-12-20 sample review)
 
 export const RADAR_SIZE = 50
 export const RADAR_RINGS = [5, 10, 15, 20] // centre → outer, by total stars within the radar set

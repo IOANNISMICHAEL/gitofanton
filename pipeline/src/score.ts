@@ -1,6 +1,7 @@
 // Scoring and list selection (PLAN v2 §6). The formula and constants here are published on /methodology.
 import {
   GEMS_MAX_STARS,
+  GEMS_MIN_AGE_DAYS,
   GEMS_MIN_GAIN_7D,
   GEMS_MIN_STARS,
   MIN_STARS_LISTED,
@@ -69,8 +70,8 @@ export function rising(repos: Scored[], now: Date) {
     .sort((a, b) => b.gain.week - a.gain.week)
 }
 
-/** 50–2,000 stars, >= 20 stars this week, some fork/issue/PR activity; ordered by growth relative to size. */
-export function gems(repos: Scored[]) {
+/** 50–2,000 stars, at least 30 days old, >= 20 stars this week, some fork/issue/PR activity; ordered by growth relative to size. */
+export function gems(repos: Scored[], now: Date) {
   return repos
     .filter(
       (r) =>
@@ -78,6 +79,7 @@ export function gems(repos: Scored[]) {
         r.stars >= GEMS_MIN_STARS &&
         r.stars <= GEMS_MAX_STARS &&
         r.gain.week >= GEMS_MIN_GAIN_7D &&
+        ageDays(r.createdAt, now) >= GEMS_MIN_AGE_DAYS &&
         r.forks.week + r.activity7 > 0,
     )
     .sort((a, b) => b.gain.week / b.stars - a.gain.week / a.stars)
@@ -90,7 +92,7 @@ export function rank(list: ListName, repos: Scored[], w: Window | null, now: Dat
     case 'rising':
       return rising(repos, now)
     case 'gems':
-      return gems(repos)
+      return gems(repos, now)
   }
 }
 

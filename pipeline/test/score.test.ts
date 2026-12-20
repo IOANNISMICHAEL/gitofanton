@@ -43,12 +43,13 @@ test('rising only includes repos created within 90 days', () => {
   assert.deepEqual(rising([old, young], now).map((r) => r.id), [young.id])
 })
 
-test('gems need 50–2000 stars, >= 20 weekly gain and some engagement', () => {
+test('gems need 50–2000 stars, >= 20 weekly gain, some engagement and 30 days of age', () => {
   const ok = repo({ stars: 300, week: 60, forksWeek: 1 })
   const noEngagement = repo({ stars: 300, week: 60 })
   const tooBig = repo({ stars: 5000, week: 600, forksWeek: 3 })
   const better = repo({ stars: 100, week: 40, activity7: 2 })
-  assert.deepEqual(gems([ok, noEngagement, tooBig, better]).map((r) => r.id), [better.id, ok.id])
+  const tooNew = repo({ stars: 114, week: 114, forksWeek: 22, createdAt: new Date(now.getTime() - 5 * 86_400_000).toISOString() })
+  assert.deepEqual(gems([ok, noEngagement, tooBig, better, tooNew], now).map((r) => r.id), [better.id, ok.id])
 })
 
 test('helpers', () => {
