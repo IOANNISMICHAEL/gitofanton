@@ -85,6 +85,10 @@ jobs:
             mkdir -p web/public web/.item-data
             cp -R .cache/pipeline/last-good-data web/public/data
             cp .cache/pipeline/last-good-items/pages.json web/.item-data/pages.json
+            if [ -f .cache/pipeline/last-good-sitemaps/sitemap.xml ]; then
+              cp .cache/pipeline/last-good-sitemaps/sitemap.xml web/public/sitemap.xml
+              [ -d .cache/pipeline/last-good-sitemaps/sitemaps ] && cp -R .cache/pipeline/last-good-sitemaps/sitemaps web/public/sitemaps
+            fi
             echo "ok=true" >> "$GITHUB_OUTPUT"
             echo "generated_at=$(node -e 'console.log(require("./web/public/data/meta.json").generatedAt)')" >> "$GITHUB_OUTPUT"
             echo "::notice::Code deploy: reusing the data from $(node -e 'console.log(require("./web/public/data/meta.json").generatedAt)')"
@@ -102,9 +106,13 @@ jobs:
         id: limited
         if: steps.pipeline.outputs.limited == 'true'
         run: |
-          rm -rf web/public/data web/.item-data && mkdir -p web/public web/.item-data
+          rm -rf web/public/data web/public/sitemaps web/public/sitemap.xml web/.item-data && mkdir -p web/public web/.item-data
           cp -R .cache/pipeline/last-good-data web/public/data
           cp .cache/pipeline/last-good-items/pages.json web/.item-data/pages.json
+          if [ -f .cache/pipeline/last-good-sitemaps/sitemap.xml ]; then
+            cp .cache/pipeline/last-good-sitemaps/sitemap.xml web/public/sitemap.xml
+            [ -d .cache/pipeline/last-good-sitemaps/sitemaps ] && cp -R .cache/pipeline/last-good-sitemaps/sitemaps web/public/sitemaps
+          fi
           echo "generated_at=$(node -e 'console.log(require("./web/public/data/meta.json").generatedAt)')" >> "$GITHUB_OUTPUT"
 
       # A list that came out empty or collapsed keeps its last good version (owner rule, 2026-10-18).
@@ -114,6 +122,11 @@ jobs:
         run: |
           node pipeline/src/keep-good.ts web/public/data .cache/pipeline/last-good-data "$RUNNER_TEMP/data-warning.md"
           mkdir -p .cache/pipeline/last-good-items && cp web/.item-data/pages.json .cache/pipeline/last-good-items/pages.json
+          if [ -f web/public/sitemap.xml ]; then
+            rm -rf .cache/pipeline/last-good-sitemaps && mkdir -p .cache/pipeline/last-good-sitemaps
+            cp web/public/sitemap.xml .cache/pipeline/last-good-sitemaps/sitemap.xml
+            [ -d web/public/sitemaps ] && cp -R web/public/sitemaps .cache/pipeline/last-good-sitemaps/sitemaps
+          fi
 
       - name: Save pipeline cache
         uses: actions/cache/save@v4

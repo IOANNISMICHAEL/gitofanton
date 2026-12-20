@@ -84,20 +84,23 @@ export const PAGE_CHANGE_RESERVE_WRITES = 15_000
 export const DOWNLOADS_INDEX_FLOOR = '2026-11-30'
 
 // D1 free tier: 5M rows read/day for the whole account; both jobs together must stay under 4M.
-// Worst case (2026-12-17; query costs measured in workerd at production table sizes):
-//   data, 12 runs (6 + 6 backups): rollover 595k + history 200k + downloads 128k, each once a day;
-//                                  ~20k per run for changed rows                        = ~1.16M
+// Worst case (2026-12-20; query costs measured in workerd at production table sizes):
+//   data, 12 runs (6 + 6 backups): rollover 595k + history <=350k (capped by HISTORY_STEP_READ_CAP,
+//                                  top-10k first + sitemap-eligible long-tail with gain > 0) +
+//                                  downloads 128k, each once a day;
+//                                  ~20k per run for changed rows                        = ~1.31M
 //                                  best ranks: stored rows of the items in this run's top ranks,
 //                                  by primary key, estimated <=~30k per run (not yet measured) = +~0.36M
 //                                  page_changes key lookups, ~10.2k per run (lastmod.ts) = +~0.12M
 //   discover, any number of runs:  1.4M a day + one last query of at most ~140k         = ~1.54M
-//   total                                                                               = ~3.2M
+//   total                                                                               = ~3.33M
 // Not enforced: a data run that still fails after the rollover reads it again next time (+595k), and
-// one that fails after the item pages also history and downloads (+923k in all). Since plan step 4,
+// one that fails after the item pages also history and downloads (+1.07M in all). Since plan step 4,
 // search failures no longer do that; a failing D1, KV or file write still can.
 // The rollover reads all of daily_stats, which grows by ~10k rows a day (history by ~3k until it is 90
 // days long). With no failed data run this passes 4M about mid-April 2027; with one failed rollover a
 // day, about 17 Jan 2027; with two, about 21 Dec 2026. Best ranks (+~0.36M) bring each date ~2-5 weeks earlier.
+export const HISTORY_STEP_READ_CAP = 350_000 // daily_stats reads/UTC day for item-pages (cached once/UTC day + tracked in KV state.historyReads across cache misses)
 export const DISCOVER_DAILY_READ_CAP = 1_400_000 // all runs of a UTC day, counted in KV
 export const DISCOVER_READ_CAP = 600_000 // one run
 // Most one step may read, so a heavy step stops alone. In brackets: measured for a normal run (~470k in

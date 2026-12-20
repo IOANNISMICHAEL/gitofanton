@@ -29,6 +29,7 @@ function readList(path: string): ListFile | null {
 function files(dir: string): string[] {
   if (!existsSync(dir)) return []
   return readdirSync(dir).flatMap((e) => {
+    if (e === 'pages' || e === 'cards' || e === 'search') return []
     const p = join(dir, e)
     return statSync(p).isDirectory() ? files(p) : p.endsWith('.json') ? [p] : []
   })

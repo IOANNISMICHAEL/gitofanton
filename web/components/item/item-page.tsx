@@ -8,15 +8,37 @@ import { GrowthChart } from "@/components/item/growth-chart";
 import { EmbedBadge } from "@/components/item/embed-badge";
 import { SITE_URL, categoryLabel, formatStars, languageColor } from "@/lib/data";
 import { KIND_LABEL, PLACEHOLDER, getPage, installCommand, pagesGeneratedAt, type PageData, type PageKind, type Ref } from "@/lib/items";
+import indexingConfig from "../../../config/indexing.json";
 
 const STALE_DAYS = 90;
+
+/** Matches pipeline/src/sitemaps.ts and worker/src/pages.ts via config/indexing.json. */
+function isIndexable(p: Pick<PageData, "repo" | "d">): boolean {
+  const hasRepo = !!p.repo;
+  const hasDesc = !!(p.d && p.d.trim().length > 0);
+  switch (indexingConfig.sitemapRule) {
+    case "repo_and_description":
+      return hasRepo && hasDesc;
+    case "has_repo":
+      return hasRepo;
+    case "has_description":
+      return hasDesc;
+    case "all":
+      return true;
+    default:
+      return hasRepo && hasDesc;
+  }
+}
 
 function describe(p: PageData) {
   const what = KIND_LABEL[p.k];
   const growth = p.g.week > 0 ? ` +${p.g.week.toLocaleString("en-US")} stars this week.` : "";
   const desc = p.d ? `${p.d.slice(0, 150)}${p.d.length > 150 ? "…" : ""}` : `${what} on GitHub.`;
+  const title = p.repo
+    ? `${p.n} — star history & growth`
+    : `${p.n} — ${what}${p.dl ? `, ${formatStars(p.dl)}/wk downloads` : ""}`;
   return {
-    title: `${p.n}: ${what.toLowerCase()}${p.s ? `, ${formatStars(p.s)} stars` : ""}`,
+    title,
     description: `${desc}${growth} ${categoryLabel(p.c)}; stats and star growth updated every 4 hours.`.trim(),
   };
 }
@@ -31,6 +53,7 @@ export function itemMetadata(kind: PageKind, path: string[]): Metadata {
   return {
     title,
     description,
+    ...(isIndexable(p) ? {} : { robots: { index: false, follow: true } }),
     alternates: { canonical: url },
     openGraph: { title, description, url, type: "website", siteName: "Git of Anton", images: [image] },
     twitter: { card: "summary_large_image", title, description, images: [image.url] },
@@ -219,7 +242,7 @@ export function ItemPage({ kind, path }: { kind: PageKind; path: string[] }) {
           <div className="space-y-4">
             <EmbedBadge p={p.p} name={p.n} />
             <RefList title="From the same repo" refs={p.same} />
-            <RefList title={`Similar in ${categoryLabel(p.c)}`} refs={p.similar} />
+            <RefList title={`${p.n} alternatives`} refs={p.similar} />
           </div>
         </div>
         <p className="mt-10 text-xs text-muted-foreground">Updated {new Date(asOf).toUTCString().replace(":00 GMT", " UTC")} · description from the project itself</p>

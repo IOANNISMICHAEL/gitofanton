@@ -24,6 +24,9 @@ import { dirname, join } from 'node:path'
 import { writeSearch } from './search.ts'
 import { writeNews } from './news.ts'
 import { changeKey, selectPages, writePages, type ItemPaths } from './items.ts'
+import { writePageShards } from './pages-pack.ts'
+import { writeSitemaps } from './sitemaps.ts'
+import { loadUrlRegistry, readLivePages, resolveUrlSeed, saveUrlRegistry } from './urls.ts'
 import { burstVerdicts, excludedDays, loadBlocklist, makeBlocker, recordSpikes, refreshActivity } from './trust.ts'
 import { recordBestRanks } from './best-ranks.ts'
 import { buildCards, restoreCards } from './cards.ts'
@@ -230,9 +233,22 @@ async function main() {
   // 7. Trust: judge burst-check evidence again on every run (PLAN v2 §7).
   await step('trust', async () => runTrust(state, scored, overrides, today))
 
-  // 8. Item pages first (lists, radars and search link to them), then the JSON.
-  const [tools, downloads] = await step('read-tools', () => Promise.all([readToolsCached(CACHE_DIR), latestDownloads()]))
-  const pages = selectPages(scored, new Map(rows.map((r) => [r.id, r])), tools, downloads)
+  // 8. Item pages first (lists, radars and search link to ALL item pages), then the JSON.
+  // loadUrlRegistry() returns null ONLY when the KV key does not exist yet (first run); any KV
+  // read failure throws and aborts the run so we never overwrite a live registry with an empty one.
+  const [tools, downloads, urlRegistry] = await step('read-tools', () => Promise.all([
+    readToolsCached(CACHE_DIR),
+    latestDownloads(),
+    loadUrlRegistry(),
+  ]))
+  const seedPages = await step('url-seed', async () => {
+    if (urlRegistry !== null) return []
+    const live = readLivePages([join(CACHE_DIR, 'last-good-items', 'pages.json'), join(dirname(OUT_DIR), '.item-data', 'pages.json')])
+    const resolved = resolveUrlSeed(urlRegistry, live)
+    log('urls: first run seed', { livePages: resolved.length, allowEmpty: process.env.ALLOW_EMPTY_URL_SEED === '1' })
+    return resolved
+  })
+  const pages = selectPages(scored, new Map(rows.map((r) => [r.id, r])), tools, downloads, undefined, urlRegistry, seedPages)
   const paths: ItemPaths = { repo: (id) => pages.repoPath.get(id), tool: (id) => pages.toolPath.get(id) }
   const out = await step('write-json', async () => writeAll(OUT_DIR, scored, now, {
     trackedRepos: Object.keys(state.repos).length,
@@ -254,10 +270,20 @@ async function main() {
     names: new Map(rows.map((r) => [r.id, r.full_name])),
     pageRepoIds: [...new Set(pages.picked.map((x) => x.c.repo?.id).filter((x): x is number => !!x))],
   }), new Set<number>())
-  const pageData = await step('item-pages', () => writePages(dirname(OUT_DIR), pages, now, {
+  if (state.historyReads?.day !== today) state.historyReads = { day: today, read: 0 }
+  const { pages: pageData, longTailPages, lists: listTimes, historyRowsRead } = await step('item-pages', () => writePages(dirname(OUT_DIR), pages, now, {
     refresh: refilled,
     gaps: (id, since) => gapDaysFor(state.gapFill, id, since),
+    historyReadToday: state.historyReads!.read,
   }, join(OUT_DIR, 'data'))) // after every list file is written: lists' lastmod comes from their members
+  state.historyReads.read += historyRowsRead
+  // Pack long-tail item pages + permanent-URL redirects into static JSON shards (0 D1 reads at serve time).
+  await step('page-shards', async () => writePageShards(OUT_DIR, longTailPages, pages.registry.redirects, out.generatedAt))
+  // Sitemap index + per-type sitemaps (<= 50k URLs each, real lastmod, staged inclusion rule).
+  await step('sitemaps', async () => writeSitemaps(OUT_DIR, [...pageData, ...longTailPages], listTimes, out.generatedAt))
+  if (pages.urlsChanged) {
+    await optionalStep('save-urls', () => saveUrlRegistry(pages.registry), undefined)
+  }
   await step('news', () => writeNews(OUT_DIR, '.cache/pipeline/last-good-data/news.json'))
 
   // 8c. Best rank ever per list and category (Phase 1 badges). Additive: a failure here never fails the run.

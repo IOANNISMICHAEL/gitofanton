@@ -11,6 +11,8 @@ next-env.d.ts
 .pnpm-store/
 .cache/
 web/public/data/
+web/public/sitemap.xml
+web/public/sitemaps/
 web/.item-data/
 
 # Local-only: review notes and Kanso boards (never published)

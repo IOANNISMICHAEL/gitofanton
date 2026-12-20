@@ -2,7 +2,8 @@ import { BADGE_CACHE, badgeSvg, themeOf } from './badge.ts'
 import { loadCard } from './cards.ts'
 import { record } from './events.ts'
 import { fallback, ogImage, redirectFallback } from './og.ts'
-import { ITEM_KINDS, LIST_KINDS, clickRoute, githubRepo, normalizePagePath, parseCardPath } from './paths.ts'
+import { PAGE_CACHE_CONTROL, REDIRECT_CACHE_CONTROL, isRedirect, loadPageEntry, notFoundResponse, renderItemHtml } from './pages.ts'
+import { ITEM_KINDS, LIST_KINDS, clickRoute, githubRepo, normalizePagePath, parseCardPath, parseItemPath } from './paths.ts'
 
 export interface Env {
   ASSETS: Fetcher
@@ -124,6 +125,77 @@ export default {
     if (url.pathname.startsWith('/api/')) {
       // /api/contact lands in M7.
       return json({ error: 'not_found' }, 404)
+    }
+
+    // Long-tail item pages and permanent-URL redirects (phase 2 steps 3-4).
+    // With assets.not_found_handling="none", static assets are served directly without invoking
+    // the Worker; only requests with no matching static file reach here.
+    if (request.method === 'GET' || request.method === 'HEAD') {
+      const item = parseItemPath(url.pathname)
+      const kindBucket = item ? item.path.split('/')[0] : 'other'
+      const cache = caches.default
+      // Keyed on pathname only so query strings cannot bust the edge cache.
+      const cacheKey = `${url.origin}${url.pathname}`
+      const hit = await cache.match(cacheKey).catch(() => undefined)
+      if (hit) {
+        if (hit.status === 200) record(env.EVENTS, 'page', kindBucket, 'hit')
+        else if (hit.status === 301) record(env.EVENTS, 'redirect', kindBucket, 'hit')
+        // Do not record notfound cache hits (only misses) so probe floods cannot exhaust Analytics Engine points.
+        return request.method === 'HEAD' ? new Response(null, { status: hit.status, headers: hit.headers }) : hit
+      }
+      if (item) {
+        let found: Awaited<ReturnType<typeof loadPageEntry>>
+        try {
+          found = await loadPageEntry(env.ASSETS, url.origin, item.path)
+        } catch {
+          // Shard fetch error: never return a cached 404 for a page that may exist.
+          return new Response(request.method === 'HEAD' ? null : 'Service temporarily unavailable', {
+            status: 503,
+            headers: {
+              'content-type': 'text/plain; charset=utf-8',
+              'cache-control': 'no-store',
+              'retry-after': '60',
+            },
+          })
+        }
+        if (found) {
+          if (isRedirect(found.entry)) {
+            const loc = `${url.origin}/${found.entry.to}/`
+            const res = new Response(null, {
+              status: 301,
+              headers: { location: loc, 'cache-control': REDIRECT_CACHE_CONTROL },
+            })
+            record(env.EVENTS, 'redirect', kindBucket, 'moved')
+            if (request.method === 'GET') ctx.waitUntil(cache.put(cacheKey, res.clone()).catch(() => {}))
+            return res
+          }
+          if (!item.hasTrailingSlash) {
+            const res = new Response(null, {
+              status: 301,
+              headers: { location: `${url.origin}/${item.path}/`, 'cache-control': REDIRECT_CACHE_CONTROL },
+            })
+            record(env.EVENTS, 'redirect', kindBucket, 'slash')
+            if (request.method === 'GET') ctx.waitUntil(cache.put(cacheKey, res.clone()).catch(() => {}))
+            return res
+          }
+          const html = renderItemHtml(found.entry, found.generatedAt)
+          const res = new Response(request.method === 'HEAD' ? null : html, {
+            status: 200,
+            headers: {
+              'content-type': 'text/html; charset=utf-8',
+              'cache-control': PAGE_CACHE_CONTROL,
+              'x-content-type-options': 'nosniff',
+            },
+          })
+          record(env.EVENTS, 'page', kindBucket, 'miss')
+          if (request.method === 'GET') ctx.waitUntil(cache.put(cacheKey, res.clone()).catch(() => {}))
+          return res
+        }
+      }
+      const res = await notFoundResponse(env.ASSETS, url.origin)
+      record(env.EVENTS, 'notfound', kindBucket, 'miss')
+      if (request.method === 'GET') ctx.waitUntil(cache.put(cacheKey, res.clone()).catch(() => {}))
+      return request.method === 'HEAD' ? new Response(null, { status: 404, headers: res.headers }) : res
     }
 
     return env.ASSETS.fetch(request)

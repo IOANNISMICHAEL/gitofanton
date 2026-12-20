@@ -7,8 +7,10 @@
     "directory": "web/out",
     "binding": "ASSETS",
     "html_handling": "auto-trailing-slash",
-    "not_found_handling": "404-page",
-    // Only these paths invoke the Worker; everything else is a free static-asset hit.
+    // "none": matching static assets (top 10k pages, lists, JS/CSS) serve directly with 0 Worker
+    // requests; only missing static files (long-tail item pages, redirects, 404s) reach the Worker.
+    "not_found_handling": "none",
+    // Only these paths invoke the Worker ahead of static assets; everything else is asset-first.
     "run_worker_first": ["/api/*", "/og/*", "/badge/*"]
   },
   "routes": [

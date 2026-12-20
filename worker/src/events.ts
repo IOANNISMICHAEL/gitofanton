@@ -2,7 +2,7 @@
 // GitHub clicks, per page path and day. Only the event name, a validated site path and (for clicks) a
 // public GitHub repo name are stored: no IP address, user agent, referrer, country or cookie.
 
-export type EventName = 'badge' | 'og' | 'click'
+export type EventName = 'badge' | 'og' | 'click' | 'page' | 'redirect' | 'notfound'
 
 /**
  * blob1 = event, blob2 = page path ("repo/owner/name"), blob3 = detail (badge theme, or the GitHub repo

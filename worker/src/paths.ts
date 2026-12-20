@@ -23,6 +23,21 @@ export function parseCardPath(pathname: string, prefix: string, ext: string, kin
   return key
 }
 
+/**
+ * "/repo/owner/name/" or "/repo/owner/name" -> { path: "repo/owner/name", hasTrailingSlash: boolean }.
+ * Null for anything outside ITEM_KINDS or with invalid/traversal segments.
+ */
+export function parseItemPath(pathname: string): { path: string; hasTrailingSlash: boolean } | null {
+  if (!pathname.startsWith('/') || pathname.length > MAX_LEN + 2) return null
+  const hasTrailingSlash = pathname.endsWith('/')
+  const key = hasTrailingSlash ? pathname.slice(1, -1) : pathname.slice(1)
+  if (!key || key.length > MAX_LEN) return null
+  const [kind, ...rest] = key.split('/')
+  if (!(ITEM_KINDS as readonly string[]).includes(kind) || rest.length < 1 || rest.length > MAX_SEGS) return null
+  if (!rest.every((s) => SEG.test(s))) return null
+  return { path: key, hasTrailingSlash }
+}
+
 /** Page path ("/repo/a/b/") -> "repo/a/b", or null when it isn't a plausible site path. */
 export function normalizePagePath(p: unknown): string | null {
   if (typeof p !== 'string' || p.length > MAX_LEN + 2) return null
