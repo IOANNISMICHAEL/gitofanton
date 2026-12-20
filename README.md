@@ -8,3 +8,4 @@ Code behind [gitofanton.com](https://gitofanton.com): trending GitHub repositori
 - `config/`: categories, languages, blocklist, overrides
 
 How rankings work: [gitofanton.com/methodology](https://gitofanton.com/methodology/).
+Remote MCP endpoint (no trailing slash): `https://gitofanton.com/mcp`

@@ -1,6 +1,7 @@
 import { BADGE_CACHE, badgeSvg, themeOf } from './badge.ts'
 import { loadCard } from './cards.ts'
 import { record } from './events.ts'
+import { handleMcp } from './mcp.ts'
 import { fallback, ogImage, redirectFallback } from './og.ts'
 import { PAGE_CACHE_CONTROL, REDIRECT_CACHE_CONTROL, isRedirect, loadPageEntry, notFoundResponse, renderItemHtml } from './pages.ts'
 import { ITEM_KINDS, LIST_KINDS, clickRoute, githubRepo, normalizePagePath, parseCardPath, parseItemPath } from './paths.ts'
@@ -9,6 +10,7 @@ export interface Env {
   ASSETS: Fetcher
   IMAGES: ImagesBinding
   EVENTS?: AnalyticsEngineDataset
+  MCP_RATE_LIMITER?: RateLimit
 }
 
 const json = (body: unknown, status = 200) =>
@@ -119,6 +121,8 @@ export default {
     }
 
     if (url.pathname.startsWith('/badge/')) return badge(request, env, ctx, url)
+
+    if (url.pathname === '/mcp') return handleMcp(request, env, url)
 
     if (url.pathname === '/api/click') return click(request, env, url)
 

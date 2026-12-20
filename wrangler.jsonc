@@ -11,7 +11,8 @@
     // requests; only missing static files (long-tail item pages, redirects, 404s) reach the Worker.
     "not_found_handling": "none",
     // Only these paths invoke the Worker ahead of static assets; everything else is asset-first.
-    "run_worker_first": ["/api/*", "/og/*", "/badge/*"]
+    // Exact "/mcp" (not "/mcp/*") so static /mcp/<owner>/<name>/ item pages stay asset-first.
+    "run_worker_first": ["/api/*", "/og/*", "/badge/*", "/mcp"]
   },
   "routes": [
     { "pattern": "gitofanton.com", "custom_domain": true }
@@ -27,6 +28,17 @@
   "images": { "binding": "IMAGES" },
   "analytics_engine_datasets": [
     { "binding": "EVENTS", "dataset": "gitofanton_events" }
+  ],
+  // Phase 3 (3.3): per-client rate limit for the remote MCP server at /mcp (free-plan binding).
+  "ratelimits": [
+    {
+      "name": "MCP_RATE_LIMITER",
+      "namespace_id": "1001",
+      "simple": {
+        "limit": 60,
+        "period": 60
+      }
+    }
   ]
   // M7 adds: send_email (CONTACT).
 }
