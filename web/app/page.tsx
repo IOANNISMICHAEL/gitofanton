@@ -73,7 +73,7 @@ export default function Home() {
           ) : null}
         </header>
 
-        <section aria-label="Weekly email" className="mb-10 rounded-xl border border-border px-4 py-5">
+        <section aria-label="Weekly email" className="mb-12 px-2 py-4">
           <SubscribeForm variant="strip" />
         </section>
 
