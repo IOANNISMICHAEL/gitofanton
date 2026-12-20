@@ -28,11 +28,23 @@ export type SitemapIncludeRule = 'repo_and_description' | 'has_repo' | 'has_desc
 export const SITEMAP_INCLUDE_RULE: SitemapIncludeRule = (
   JSON.parse(readFileSync(new URL('../../config/indexing.json', import.meta.url), 'utf8')) as { sitemapRule: SitemapIncludeRule }
 ).sitemapRule
+const MIN_REPO_AGE_DAYS: number = (
+  JSON.parse(readFileSync(new URL('../../config/indexing.json', import.meta.url), 'utf8')) as { minRepoAgeDays?: number }
+).minRepoAgeDays ?? 0
+
+/** Young repos (fake-star lures are days old) and repos our checks flagged stay out of the sitemap and get noindex. */
+function tooNewOrFlagged(p: { cr?: string | null; flag?: string | null }, nowMs: number): boolean {
+  if (p.flag) return true
+  const created = p.cr ? Date.parse(p.cr) : NaN
+  return Number.isFinite(created) && nowMs - created < MIN_REPO_AGE_DAYS * 86_400_000
+}
 
 export function isSitemapEligible(
-  p: Pick<PageData, 'repo' | 'd'>,
+  p: Pick<PageData, 'repo' | 'd'> & { cr?: string | null; flag?: string | null },
   rule: SitemapIncludeRule = SITEMAP_INCLUDE_RULE,
+  nowMs: number = Date.now(),
 ): boolean {
+  if (rule !== 'all' && tooNewOrFlagged(p, nowMs)) return false
   const hasRepo = !!p.repo
   const hasDesc = !!(p.d && p.d.trim().length > 0)
   switch (rule) {

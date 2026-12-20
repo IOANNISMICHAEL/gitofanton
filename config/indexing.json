@@ -1,3 +1,4 @@
 {
-  "sitemapRule": "repo_and_description"
+  "sitemapRule": "repo_and_description",
+  "minRepoAgeDays": 30
 }

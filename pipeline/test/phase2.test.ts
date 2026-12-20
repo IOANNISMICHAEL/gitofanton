@@ -436,3 +436,13 @@ test('N2: per-UTC-day history read counter bounds reads to min(cap, left today) 
     rmSync(dir2, { recursive: true, force: true })
   }
 })
+
+test('sitemap rule: repos under 30 days old or flagged are left out', () => {
+  const now = Date.parse('2026-12-20T00:00:00Z')
+  const base = { repo: 'a/b', d: 'A tool' }
+  assert.equal(isSitemapEligible({ ...base, cr: '2026-10-01T00:00:00Z', flag: null }, 'repo_and_description', now), true)
+  assert.equal(isSitemapEligible({ ...base, cr: '2026-12-14T00:00:00Z', flag: null }, 'repo_and_description', now), false)
+  assert.equal(isSitemapEligible({ ...base, cr: '2026-10-01T00:00:00Z', flag: 'burst' }, 'repo_and_description', now), false)
+  assert.equal(isSitemapEligible({ ...base, cr: null, flag: null }, 'repo_and_description', now), true)
+  assert.equal(isSitemapEligible({ ...base, cr: '2026-12-14T00:00:00Z', flag: 'burst' }, 'all', now), true)
+})

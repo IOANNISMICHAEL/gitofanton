@@ -13,7 +13,12 @@ import indexingConfig from "../../../config/indexing.json";
 const STALE_DAYS = 90;
 
 /** Matches pipeline/src/sitemaps.ts and worker/src/pages.ts via config/indexing.json. */
-function isIndexable(p: Pick<PageData, "repo" | "d">): boolean {
+function isIndexable(p: Pick<PageData, "repo" | "d" | "cr" | "flag">): boolean {
+  // Young repos (fake-star lures are days old) and flagged repos get noindex, as in the sitemap.
+  const minAge = (indexingConfig as { minRepoAgeDays?: number }).minRepoAgeDays ?? 0;
+  const created = p.cr ? Date.parse(p.cr) : NaN;
+  const tooNew = Number.isFinite(created) && Date.now() - created < minAge * 86_400_000;
+  if (indexingConfig.sitemapRule !== "all" && (p.flag || tooNew)) return false;
   const hasRepo = !!p.repo;
   const hasDesc = !!(p.d && p.d.trim().length > 0);
   switch (indexingConfig.sitemapRule) {
