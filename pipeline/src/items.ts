@@ -176,7 +176,7 @@ export async function readHistoryCached(dir: string, repoIds: number[], now: Dat
 export type GapInfo = { refresh?: ReadonlySet<number>; gaps?: (repoId: number, since: string) => string[] }
 
 /** page_changes key of a picked page: one per repo or tool. */
-const changeKey = (c: { kind: PageKind; id: number }) => `${c.kind === 'repo' ? 'repo' : 'tool'}:${c.id}`
+export const changeKey = (c: { kind: PageKind; id: number }) => `${c.kind === 'repo' ? 'repo' : 'tool'}:${c.id}`
 
 /**
  * `dataDir`: the list files already written this run (lists' lastmod). Without it only items get one.
@@ -265,5 +265,5 @@ export async function writePages(siteDir: string, sel: ReturnType<typeof selectP
   // lists: list file under data/ -> last change. In pages.json because a code deploy reuses only this file.
   writeFileSync(join(dir, 'pages.json'), JSON.stringify({ generatedAt: now.toISOString(), pages, lists }))
   log('item pages', { pages: pages.length, byKind: Object.fromEntries(['repo', 'skill', 'mcp', 'agent', 'plugin'].map((k) => [k, pages.filter((p) => p.k === k).length])) })
-  return pages.length
+  return pages
 }
