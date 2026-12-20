@@ -256,9 +256,11 @@ function setup(opts: FixtureOpts = {}) {
 
   const waits: Promise<unknown>[] = []
   const ctx = { waitUntil: (p: Promise<unknown>) => void waits.push(p), passThroughOnException() {} }
+  const events: string[][] = []
   const env = {
     ASSETS,
     IMAGES: {},
+    EVENTS: { writeDataPoint: (d: { blobs: string[] }) => void events.push(d.blobs) },
     ...(opts.rateLimit ? { MCP_RATE_LIMITER: opts.rateLimit } : {}),
   } as never
 
@@ -282,7 +284,7 @@ function setup(opts: FixtureOpts = {}) {
     return res as unknown as Response
   }
 
-  return { mcp, raw }
+  return { mcp, raw, events }
 }
 
 // ---------- Transport & protocol ----------
@@ -717,4 +719,11 @@ test('search_items does not cache transient non-404 shard errors and matches wor
     secondBody.result.structuredContent.items.map((i) => i.name),
     ['acme/barFooTool', 'acme/foo-cli'],
   )
+})
+
+test('successful tool calls are counted per tool; unknown tools are not', async () => {
+  const { mcp, events } = setup()
+  await mcp({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_trending', arguments: {} } })
+  await mcp({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'nope', arguments: {} } })
+  assert.deepEqual(events.filter((b) => b[0] === 'mcp'), [['mcp', 'mcp', 'get_trending']])
 })

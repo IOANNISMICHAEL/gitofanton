@@ -3,6 +3,7 @@
 // with 0 D1 reads and bounded search work (<= 4,000 rows scanned, substring pre-filter, zero-alloc word-prefix
 // check; ~2.1 ms cold / ~0.17 ms warm CPU measured in Node — confirm on Workers at deploy). Every returned item
 // includes its gitofanton.com URL.
+import { record } from './events.ts'
 import { loadCard } from './cards.ts'
 import { isRedirect, loadPageEntry, type PageData } from './pages.ts'
 import { ITEM_KINDS, parseItemPath } from './paths.ts'
@@ -76,6 +77,7 @@ type SearchRow = [name: string, type: string, stars: number, category: string, u
 export type McpEnv = {
   ASSETS: Fetcher
   MCP_RATE_LIMITER?: RateLimit
+  EVENTS?: AnalyticsEngineDataset
 }
 
 // ---------- Isolate caches (static assets only change on deploy) ----------
@@ -905,6 +907,8 @@ export async function handleMcp(request: Request, env: McpEnv, url: URL): Promis
       }
       try {
         const result = await callTool(params.name, (params.arguments ?? {}) as Record<string, unknown>, env, url.origin)
+        // Phase 4 snapshot: count successful calls per tool (unknown names threw above, so are never stored).
+        record(env.EVENTS, 'mcp', 'mcp', params.name)
         return mcpJson({ jsonrpc: '2.0', id, result }, 200, { 'mcp-protocol-version': headerProto })
       } catch (e) {
         if (e instanceof InvalidParamsError) {
