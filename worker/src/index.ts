@@ -1,6 +1,7 @@
 import { BADGE_CACHE, badgeSvg, themeOf } from './badge.ts'
 import { loadCard } from './cards.ts'
 import { record } from './events.ts'
+import { handleIcon } from './icon.ts'
 import { handleMcp } from './mcp.ts'
 import { MAX_SUBSCRIBE_BYTES, subscribe } from './subscribe.ts'
 import { fallback, ogImage, redirectFallback } from './og.ts'
@@ -138,6 +139,8 @@ export default {
     }
 
     if (url.pathname.startsWith('/badge/')) return badge(request, env, ctx, url)
+
+    if (url.pathname.startsWith('/icon/')) return handleIcon(request, env, ctx, url, caches.default)
 
     if (url.pathname === '/mcp') return handleMcp(request, env, url)
 

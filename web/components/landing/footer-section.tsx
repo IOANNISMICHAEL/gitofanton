@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { SubscribeForm } from "@/components/subscribe-form";
+import { APPS_ENABLED } from "@/lib/apps";
 
 const footerLinks = {
   Lists: [
@@ -8,6 +9,7 @@ const footerLinks = {
     { name: "Hidden gems", href: "/gems/" },
   ],
   Explore: [
+    ...(APPS_ENABLED ? [{ name: "Apps", href: "/apps/" }] : []),
     { name: "Radar", href: "/radar/" },
     { name: "Agent toolbox", href: "/toolbox/" },
     { name: "Kits", href: "/kits/" },

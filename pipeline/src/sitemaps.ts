@@ -9,6 +9,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CATEGORIES } from './config.ts'
+import { PLATFORMS } from './apps.ts'
 import type { PageData } from './items.ts'
 import { LISTS, LIST_WINDOWS } from './score.ts'
 import { TOOLBOX_LISTS, sortsFor } from './toolbox.ts'
@@ -31,6 +32,9 @@ export const SITEMAP_INCLUDE_RULE: SitemapIncludeRule = (
 const MIN_REPO_AGE_DAYS: number = (
   JSON.parse(readFileSync(new URL('../../config/indexing.json', import.meta.url), 'utf8')) as { minRepoAgeDays?: number }
 ).minRepoAgeDays ?? 0
+const APPS_ENABLED: boolean = !!(
+  JSON.parse(readFileSync(new URL('../../config/apps.json', import.meta.url), 'utf8')) as { enabled?: boolean }
+).enabled
 
 /** Young repos (fake-star lures are days old) and repos our checks flagged stay out of the sitemap and get noindex. */
 function tooNewOrFlagged(p: { cr?: string | null; flag?: string | null }, nowMs: number): boolean {
@@ -96,6 +100,7 @@ function readLanguages(): string[] {
 export function buildListSitemapUrls(
   listTimes: Record<string, string>,
   siteUrl = SITE_URL,
+  opts: { appsEnabled?: boolean } = {},
 ): SitemapUrl[] {
   const urls = new Map<string, string | undefined>()
   const add = (path: string, lastmod?: string) => {
@@ -152,6 +157,11 @@ export function buildListSitemapUrls(
       const href = s === 'trending' ? `/toolbox/${list}/` : `/toolbox/${list}/${s}/`
       add(href, listTimes[`toolbox/${list}/${s}.json`])
     }
+  }
+
+  if (opts.appsEnabled ?? APPS_ENABLED) {
+    add('/apps/', listTimes['apps.json'])
+    for (const p of PLATFORMS) add(`/apps/${p}/`, listTimes['apps.json'])
   }
 
   return [...urls.entries()].map(([path, lastmod]) => (lastmod ? { loc: `${siteUrl}${path}`, lastmod } : { loc: `${siteUrl}${path}` }))

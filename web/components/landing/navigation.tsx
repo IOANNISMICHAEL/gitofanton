@@ -4,11 +4,13 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import { Menu, X } from "lucide-react";
 import { SearchDialog } from "@/components/search/search-dialog";
+import { APPS_ENABLED } from "@/lib/apps";
 
 const navLinks = [
   { name: "Trending", href: "/trending/" },
   { name: "Rising",   href: "/rising/"   },
   { name: "Gems",     href: "/gems/"     },
+  ...(APPS_ENABLED ? [{ name: "Apps", href: "/apps/" }] : []),
   { name: "Radar",    href: "/radar/"    },
   { name: "Toolbox",  href: "/toolbox/"  },
   { name: "Kits",     href: "/kits/"     },

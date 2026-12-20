@@ -6,8 +6,24 @@ export const LIST_KINDS = ['category', 'trending'] as const
 export type CardKind = (typeof ITEM_KINDS)[number] | (typeof LIST_KINDS)[number]
 
 const SEG = /^[a-z0-9_][a-z0-9._-]{0,99}$/
+const OWNER_SEG = /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/
 const MAX_SEGS = 4
 const MAX_LEN = 200
+
+/**
+ * "/icon/owner/repo.png" -> { owner: "owner", repo: "repo", key: "owner/repo" }.
+ * Null for bad shapes, traversal, uppercase, encoded characters, or wrong extension.
+ */
+export function parseIconPath(pathname: string): { owner: string; repo: string; key: string } | null {
+  if (!pathname.startsWith('/icon/') || !pathname.endsWith('.png')) return null
+  const inner = pathname.slice('/icon/'.length, -'.png'.length)
+  if (!inner || inner.length > MAX_LEN) return null
+  const parts = inner.split('/')
+  if (parts.length !== 2) return null
+  const [owner, repo] = parts
+  if (!OWNER_SEG.test(owner) || !SEG.test(repo)) return null
+  return { owner, repo, key: `${owner}/${repo}` }
+}
 
 /**
  * "/og/repo/owner/name.png" with prefix "/og/" and ext ".png" -> "repo/owner/name" (the item's page path).
@@ -49,7 +65,7 @@ export function normalizePagePath(p: unknown): string | null {
 }
 
 /** Site routes a click may come from: the stored page is one of these names, never the raw path. */
-export const CLICK_ROUTES = ['trending', 'rising', 'gems', 'radar', 'toolbox', 'kits', 'kit', 'search', 'category', 'categories', 'news', 'about'] as const
+export const CLICK_ROUTES = ['trending', 'rising', 'gems', 'apps', 'radar', 'toolbox', 'kits', 'kit', 'search', 'category', 'categories', 'news', 'about'] as const
 
 /**
  * Page path ("repo/a/b", "rising/ai", "") -> the route name stored for a click: "home", "item" for item

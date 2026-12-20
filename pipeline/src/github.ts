@@ -75,7 +75,7 @@ export const graphqlStats = { requests: 0, cost: 0, remaining: -1, throttled: 0,
 // instead of each request sleeping its own 60 s.
 let pausedUntil = 0
 
-async function graphql<T>(query: string, variables: Record<string, unknown> = {}, attempt = 0): Promise<T> {
+export async function graphql<T>(query: string, variables: Record<string, unknown> = {}, attempt = 0): Promise<T> {
   const wait = pausedUntil - Date.now()
   if (wait > 0) await sleep(wait)
   const t0 = Date.now()

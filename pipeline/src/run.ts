@@ -31,6 +31,7 @@ import { burstVerdicts, excludedDays, loadBlocklist, makeBlocker, recordSpikes, 
 import { recordBestRanks } from './best-ranks.ts'
 import { buildCards, restoreCards } from './cards.ts'
 import { dumpCounts } from './counts-dump.ts'
+import { writeApps } from './apps.ts'
 
 // The pipeline writes web/public/data; the site build that follows renders pages from it (A2).
 const OUT_DIR = process.env.OUT_DIR ?? 'web/public'
@@ -256,6 +257,16 @@ async function main() {
     historyDays: win.historyDays,
     historyAsOf: win.asOf,
   }, paths))
+
+  // 8a. Open-source apps directory (Phase 5): daily GitHub release + icon lookup for list repos.
+  // Non-fatal: always writes web/public/data/apps.json when healthy, never breaks the data run.
+  await optionalStep('apps', () => writeApps(
+    OUT_DIR,
+    CACHE_DIR,
+    scored,
+    new Map(Object.entries(state.repos).map(([id, t]) => [Number(id), t[0]])),
+    now,
+  ), null)
 
   // 8b. Toolbox lists (skills, MCP servers, agents & plugins), radars, search, item page data.
   await step('toolbox', async () => {

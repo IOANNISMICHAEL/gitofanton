@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { toolCategoryDataPath, toolDataPath, viewDataPath, type ListId, type Meta, type Radar, type ToolSortId, type View, type WindowId } from "@/lib/data";
+import type { AppsData } from "@/lib/apps";
 
 const DATA_DIR = join(process.cwd(), "public", "data");
 
@@ -31,3 +32,4 @@ export const readRadar = (category: string) => readJson<Radar>(`radar/${category
 
 export const readMeta = () => readJson<Meta>("meta.json");
 export const readToolboxMeta = () => readJson<{ counts: Record<string, number>; byCategory: Record<string, number> }>("toolbox/meta.json");
+export const readApps = (): AppsData => readJson<AppsData>("apps.json") ?? { generatedAt: "", apps: [] };
