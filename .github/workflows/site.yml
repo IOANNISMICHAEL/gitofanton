@@ -40,8 +40,10 @@ jobs:
           pnpm --dir web typecheck
           pnpm typecheck:worker
           pnpm typecheck:pipeline
-      - name: Test pipeline
-        run: pnpm test:pipeline
+      - name: Test pipeline and worker
+        run: |
+          pnpm test:pipeline
+          pnpm test:worker
       # Catches build errors early; the deployed build is made by data.yml from fresh data.
       - name: Build web (no data)
         run: pnpm --dir web build

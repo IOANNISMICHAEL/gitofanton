@@ -5,11 +5,11 @@ import { SiteShell } from "@/components/site-shell";
 import { NeonCard } from "@/components/fx/neon-card";
 import { CopyCommand } from "@/components/item/copy-command";
 import { GrowthChart } from "@/components/item/growth-chart";
+import { EmbedBadge } from "@/components/item/embed-badge";
 import { SITE_URL, categoryLabel, formatStars, languageColor } from "@/lib/data";
 import { KIND_LABEL, PLACEHOLDER, getPage, installCommand, pagesGeneratedAt, type PageData, type PageKind, type Ref } from "@/lib/items";
 
 const STALE_DAYS = 90;
-const OG_IMAGE = { url: "/og.png", width: 1200, height: 630, alt: "Git of Anton" };
 
 function describe(p: PageData) {
   const what = KIND_LABEL[p.k];
@@ -26,12 +26,14 @@ export function itemMetadata(kind: PageKind, path: string[]): Metadata {
   if (!p) return { title: "Not found", robots: { index: false } };
   const { title, description } = describe(p);
   const url = `/${p.p}/`;
+  // Per-page card (worker/src/og.ts); the Worker falls back to /og.png on any failure.
+  const image = { url: `/og/${p.p}.png`, width: 1200, height: 630, alt: p.n };
   return {
     title,
     description,
     alternates: { canonical: url },
-    openGraph: { title, description, url, type: "website", siteName: "Git of Anton", images: [OG_IMAGE] },
-    twitter: { card: "summary_large_image", title, description, images: [OG_IMAGE.url] },
+    openGraph: { title, description, url, type: "website", siteName: "Git of Anton", images: [image] },
+    twitter: { card: "summary_large_image", title, description, images: [image.url] },
   };
 }
 
@@ -215,6 +217,7 @@ export function ItemPage({ kind, path }: { kind: PageKind; path: string[] }) {
             </dl>
           </div>
           <div className="space-y-4">
+            <EmbedBadge p={p.p} name={p.n} />
             <RefList title="From the same repo" refs={p.same} />
             <RefList title={`Similar in ${categoryLabel(p.c)}`} refs={p.similar} />
           </div>

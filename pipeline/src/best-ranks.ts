@@ -101,5 +101,5 @@ export async function recordBestRanks(repos: Scored[], tools: ToolRead[], downlo
   const { written, deferred } = await writeBestRanks(improved, writtenToday)
   const result = { ranks: current.length, items: items.length, stored: stored.size, improved: improved.length, written, deferred, writtenToday: writtenToday + written }
   log('best ranks', result)
-  return result
+  return { ...result, current }
 }

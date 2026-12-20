@@ -50,13 +50,16 @@ function describe({ list, window, category = "all", lang = null, sort = "trendin
 export function viewMetadata(p: ViewProps): Metadata {
   const { title, description } = describe(p);
   const url = isToolList(p.list) ? toolHref(p.list, p.sort) : viewHref(p.list, p.window, p.category, p.lang ?? null);
+  // Trending tabs (all categories, all languages) get their own card (worker/src/og.ts); the rest share /og.png.
+  const own = p.list === "trending" && p.window && (p.category ?? "all") === "all" && !p.lang;
+  const image = own ? { url: `/og/trending/${p.window}.png`, width: 1200, height: 630, alt: title } : OG_IMAGE;
   return {
     title,
     description,
     alternates: { canonical: url },
     // A page's openGraph replaces the layout's entirely, so repeat the shared image and site name.
-    openGraph: { title, description, url, type: "website", siteName: "Git of Anton", images: [OG_IMAGE] },
-    twitter: { card: "summary_large_image", title, description, images: [OG_IMAGE.url] },
+    openGraph: { title, description, url, type: "website", siteName: "Git of Anton", images: [image] },
+    twitter: { card: "summary_large_image", title, description, images: [image.url] },
   };
 }
 

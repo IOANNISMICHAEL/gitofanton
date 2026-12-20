@@ -22,7 +22,9 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
     title,
     description,
     alternates: { canonical: `/category/${id}/` },
-    openGraph: { title, description, url: `/category/${id}/`, type: "website", siteName: "Git of Anton", images: [{ url: "/og.png", width: 1200, height: 630, alt: "Git of Anton" }] },
+    // Per-category card (worker/src/og.ts); the Worker falls back to /og.png on any failure.
+    openGraph: { title, description, url: `/category/${id}/`, type: "website", siteName: "Git of Anton", images: [{ url: `/og/category/${id}.png`, width: 1200, height: 630, alt: label }] },
+    twitter: { card: "summary_large_image", title, description, images: [`/og/category/${id}.png`] },
   };
 }
 

@@ -23,9 +23,11 @@ import { writeRadars } from './radar.ts'
 import { dirname, join } from 'node:path'
 import { writeSearch } from './search.ts'
 import { writeNews } from './news.ts'
-import { selectPages, writePages, type ItemPaths } from './items.ts'
+import { changeKey, selectPages, writePages, type ItemPaths } from './items.ts'
 import { burstVerdicts, excludedDays, loadBlocklist, makeBlocker, recordSpikes, refreshActivity } from './trust.ts'
 import { recordBestRanks } from './best-ranks.ts'
+import { buildCards, restoreCards } from './cards.ts'
+import { dumpCounts } from './counts-dump.ts'
 
 // The pipeline writes web/public/data; the site build that follows renders pages from it (A2).
 const OUT_DIR = process.env.OUT_DIR ?? 'web/public'
@@ -252,7 +254,7 @@ async function main() {
     names: new Map(rows.map((r) => [r.id, r.full_name])),
     pageRepoIds: [...new Set(pages.picked.map((x) => x.c.repo?.id).filter((x): x is number => !!x))],
   }), new Set<number>())
-  await step('item-pages', () => writePages(dirname(OUT_DIR), pages, now, {
+  const pageData = await step('item-pages', () => writePages(dirname(OUT_DIR), pages, now, {
     refresh: refilled,
     gaps: (id, since) => gapDaysFor(state.gapFill, id, since),
   }, join(OUT_DIR, 'data'))) // after every list file is written: lists' lastmod comes from their members
@@ -263,6 +265,14 @@ async function main() {
   if (state.bestRanks?.day !== today) state.bestRanks = { day: today, written: 0 }
   const best = await optionalStep('best-ranks', () => recordBestRanks(scored, tools, downloads, now, today, state.bestRanks!.written), null)
   if (best) state.bestRanks.written = best.writtenToday
+
+  // 8d. Preview-card and badge data (Phase 1): item pages plus category and trending cards.
+  // Non-fatal: on failure the last good run's shards are kept (none yet: /og.png and "Tracked" badges).
+  const cards = await optionalStep('cards', () => buildCards(OUT_DIR, CACHE_DIR, pageData, pages.picked.map((x) => changeKey(x.c)), scored, best?.current ?? [], now), null)
+  if (!cards) restoreCards(OUT_DIR, join(CACHE_DIR, 'last-good-data'))
+
+  // 8e. Weekly private dump of the share counts (Analytics Engine -> KV). Non-fatal: retried next run.
+  state.countsWeek = await optionalStep('counts-dump', () => dumpCounts(now, state.countsWeek), state.countsWeek)
 
   // 9. Persist state (one KV write).
   state.d1 = { day: today, written: d1Usage().writtenToday }

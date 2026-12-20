@@ -17,3 +17,6 @@ web/.item-data/
 review_findings.md
 *.todos
 .kanso/
+
+# Local spike code (phase 1 step 2); never committed
+/spike/

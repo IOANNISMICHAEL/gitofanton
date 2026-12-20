@@ -24,6 +24,7 @@ export type State = {
   gapFill?: Record<string, GapJob> // star-history repairs still running (gap-fill.ts), by lump day (or backfill id)
   backfill1129?: 'done' // the one-time 29 Nov-3 Dec 2026 repair job has been created
   bestRanks?: { day: string; written: number } // best_ranks rows written today (its share of the data guard, phase 0 step 0.8)
+  countsWeek?: string // Monday of the last week of share counts dumped to KV (counts-dump.ts, phase 1)
 }
 
 /**

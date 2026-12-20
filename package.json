@@ -10,6 +10,7 @@
     "deploy": "wrangler deploy",
     "typecheck:pipeline": "tsc -p pipeline",
     "test:pipeline": "node --test \"pipeline/test/*.test.ts\"",
+    "test:worker": "node --test \"worker/test/*.test.ts\"",
     "pipeline": "node pipeline/src/run.ts"
   },
   "devDependencies": {
