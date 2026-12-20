@@ -10,6 +10,7 @@ import { NeonCard } from "@/components/fx/neon-card";
 import { SITE_URL, isToolList, type Item, type ListId, type WindowId } from "@/lib/data";
 import { readMeta, readNews, readRadar, readToolView, readToolboxMeta, readView } from "@/lib/server-data";
 import { RadarSection } from "@/components/radar/radar-section";
+import { SubscribeForm } from "@/components/subscribe-form";
 
 export const metadata: Metadata = { alternates: { canonical: "/" } };
 
@@ -71,6 +72,10 @@ export default function Home() {
             </div>
           ) : null}
         </header>
+
+        <section aria-label="Weekly email" className="mb-10 rounded-xl border border-border px-4 py-5">
+          <SubscribeForm variant="strip" />
+        </section>
 
         <div className="spotlight">
           <Metrics meta={meta} />

@@ -1,0 +1,64 @@
+name: newsletter
+
+# Phase 6 weekly email roundup via Resend.
+# Scheduled Saturday runs send a live Broadcast ONLY when repo variable NEWSLETTER_LIVE == 'true';
+# otherwise they run a dry-run preview to NEWSLETTER_TEST_TO.
+# Manual workflow_dispatch runs default to dry_run=true (sends only to NEWSLETTER_TEST_TO).
+on:
+  schedule:
+    # Weekly every Saturday at 08:00 UTC.
+    - cron: '0 8 * * 6'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Send preview only to owner test address (uncheck to send live broadcast)'
+        required: false
+        default: true
+        type: boolean
+      date:
+        description: 'UTC date YYYY-MM-DD (blank = today UTC)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: newsletter
+  cancel-in-progress: false
+
+jobs:
+  send:
+    # Runs only in the public copy (unlimited free minutes); see mirror.yml in the private repo.
+    if: github.repository == 'IOANNISMICHAEL/gitofanton'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Sync subscribers and purge expired pending rows
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          D1_DATABASE_ID: 30e7cbc9-98e7-49e4-a699-d9c957593600
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          RESEND_AUDIENCE_ID: ${{ vars.RESEND_AUDIENCE_ID || secrets.RESEND_AUDIENCE_ID }}
+        run: node pipeline/src/newsletter.ts --sync-only
+
+      - name: Build and send weekly newsletter
+        env:
+          DRY_RUN: ${{ github.event_name == 'schedule' && vars.NEWSLETTER_LIVE == 'true' && 'false' || github.event_name == 'schedule' && 'true' || inputs.dry_run }}
+          NEWSLETTER_DATE: ${{ inputs.date }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          RESEND_AUDIENCE_ID: ${{ vars.RESEND_AUDIENCE_ID || secrets.RESEND_AUDIENCE_ID }}
+          NEWSLETTER_TEST_TO: ${{ secrets.NEWSLETTER_TEST_TO }}
+        run: node pipeline/src/newsletter.ts

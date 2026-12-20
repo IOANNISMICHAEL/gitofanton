@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -41,8 +41,12 @@ function loadTurnstile(): Promise<void> {
 
 type State = "idle" | "sending" | "done" | "error";
 
-export function SubscribeForm() {
+/** `footer`: heading + blurb block. `strip`: one slim line for the homepage and item pages. */
+export function SubscribeForm({ variant = "footer" }: { variant?: "footer" | "strip" }) {
   const siteKey = signupConfig.turnstileSiteKey;
+  const uid = useId();
+  const inputId = `subscribe-email-${uid}`;
+  const helpId = `subscribe-help-${uid}`;
   const box = useRef<HTMLDivElement>(null);
   const widget = useRef<string | null>(null);
   const token = useRef<string>("");
@@ -87,7 +91,7 @@ export function SubscribeForm() {
       });
       if (res.ok) {
         setState("done");
-        setMessage("Thanks. You're on the list.");
+        setMessage("Check your inbox to confirm your email.");
         return;
       }
       const err = ((await res.json().catch(() => ({}))) as { error?: string }).error;
@@ -103,16 +107,24 @@ export function SubscribeForm() {
   };
 
   return (
-    <div id="subscribe" className="max-w-sm">
-      <h3 className="text-sm font-medium text-foreground mb-2">Weekly email</h3>
-      <p className="text-sm text-muted-foreground mb-4">The week&apos;s fastest-rising projects. No spam, unsubscribe any time.</p>
-      {state === "done" ? (
-        <p role="status" className="text-sm text-foreground">{message}</p>
+    <div id={variant === "footer" ? "subscribe" : undefined} className={variant === "strip" ? "mx-auto w-full max-w-2xl" : "max-w-sm"}>
+      {variant === "strip" ? (
+        <p className="mb-2 text-center text-sm text-foreground">
+          The fastest-rising open-source tools, in your inbox every Saturday.
+        </p>
       ) : (
-        <form onSubmit={submit} className="flex gap-2">
-          <label htmlFor="subscribe-email" className="sr-only">Email address</label>
+        <>
+          <h3 className="text-sm font-medium text-foreground mb-2">Weekly email</h3>
+          <p className="text-sm text-muted-foreground mb-4">The week&apos;s fastest-rising projects. No spam, unsubscribe any time.</p>
+        </>
+      )}
+      {state === "done" ? (
+        <p role="status" className={variant === "strip" ? "text-center text-sm text-foreground" : "text-sm text-foreground"}>{message}</p>
+      ) : (
+        <form onSubmit={submit} className={variant === "strip" ? "mx-auto flex max-w-md gap-2" : "flex gap-2"}>
+          <label htmlFor={inputId} className="sr-only">Email address</label>
           <Input
-            id="subscribe-email"
+            id={inputId}
             name="email"
             type="email"
             required
@@ -121,13 +133,13 @@ export function SubscribeForm() {
             placeholder="you@example.com"
             onFocus={start}
             aria-invalid={state === "error" || undefined}
-            aria-describedby="subscribe-help"
+            aria-describedby={helpId}
           />
           <Button type="submit" disabled={state === "sending"}>{state === "sending" ? "Sending…" : "Sign up"}</Button>
         </form>
       )}
       <div ref={box} className="mt-2" />
-      <p id="subscribe-help" role={state === "error" ? "alert" : undefined} className="mt-2 text-xs text-muted-foreground">
+      <p id={helpId} role={state === "error" ? "alert" : undefined} className={variant === "strip" ? "mt-2 text-center text-xs text-muted-foreground" : "mt-2 text-xs text-muted-foreground"}>
         {state === "error" ? message : <>We store your email and the page you signed up on. <Link href="/privacy/" className="underline hover:text-foreground">Privacy</Link></>}
       </p>
     </div>

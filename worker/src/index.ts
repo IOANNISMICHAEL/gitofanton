@@ -4,7 +4,7 @@ import { record } from './events.ts'
 import { handleIcon } from './icon.ts'
 import { handleMcp } from './mcp.ts'
 import { handlePostApi, handlePostMedia } from './posts.ts'
-import { MAX_SUBSCRIBE_BYTES, subscribe } from './subscribe.ts'
+import { MAX_CONFIRM_BYTES, MAX_SUBSCRIBE_BYTES, confirmPage, confirmSubscription, subscribe } from './subscribe.ts'
 import { fallback, ogImage, redirectFallback } from './og.ts'
 import { PAGE_CACHE_CONTROL, REDIRECT_CACHE_CONTROL, isRedirect, loadPageEntry, notFoundResponse, renderItemHtml } from './pages.ts'
 import { ITEM_KINDS, LIST_KINDS, clickRoute, githubRepo, normalizePagePath, parseCardPath, parseItemPath } from './paths.ts'
@@ -17,6 +17,8 @@ export interface Env {
   DB?: D1Database
   STATE?: KVNamespace
   TURNSTILE_SECRET?: string
+  RESEND_API_KEY?: string
+  RESEND_AUDIENCE_ID?: string
 }
 
 const json = (body: unknown, status = 200) =>
@@ -113,16 +115,45 @@ async function click(request: Request, env: Env, url: URL): Promise<Response> {
 }
 
 /** POST /api/subscribe: see subscribe.ts. Errors never say whether an address is already on the list. */
-async function subscribeRoute(request: Request, env: Env, url: URL): Promise<Response> {
+async function subscribeRoute(request: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
   if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405)
   if (!sameSite(request, url)) return json({ error: 'forbidden' }, 403)
   const text = await readCapped(request, MAX_SUBSCRIBE_BYTES)
   if (text === null) return json({ error: 'too_large' }, 413)
   try {
-    const r = await subscribe(env, text, request.headers.get('cf-connecting-ip'), url.hostname)
+    const r = await subscribe(env, text, request.headers.get('cf-connecting-ip'), url.hostname, new Date(), ctx)
     return json(r.body, r.status)
   } catch {
     return json({ error: 'unavailable' }, 503)
+  }
+}
+
+/** GET /api/confirm?t=<token> shows confirmation button; POST /api/confirm performs double opt-in confirmation. */
+async function confirmRoute(request: Request, env: Env, url: URL): Promise<Response> {
+  if (request.method !== 'GET' && request.method !== 'POST') {
+    return new Response('Method not allowed', {
+      status: 405,
+      headers: { allow: 'GET, POST', 'cache-control': 'no-store' },
+    })
+  }
+  try {
+    if (request.method === 'GET') {
+      return await confirmPage(env, url.searchParams.get('t'))
+    }
+    const capped = await readCapped(request, MAX_CONFIRM_BYTES)
+    if (capped === null) {
+      return new Response('Payload too large', {
+        status: 413,
+        headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
+      })
+    }
+    const token = new URLSearchParams(capped.trim()).get('t') ?? url.searchParams.get('t')
+    return await confirmSubscription(env, token)
+  } catch {
+    return new Response('Temporarily unavailable', {
+      status: 503,
+      headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
+    })
   }
 }
 
@@ -152,7 +183,9 @@ export default {
 
     if (url.pathname === '/api/click') return click(request, env, url)
 
-    if (url.pathname === '/api/subscribe') return subscribeRoute(request, env, url)
+    if (url.pathname === '/api/subscribe') return subscribeRoute(request, env, ctx, url)
+
+    if (url.pathname === '/api/confirm') return confirmRoute(request, env, url)
 
     if (url.pathname.startsWith('/api/')) {
       // /api/contact lands in M7.

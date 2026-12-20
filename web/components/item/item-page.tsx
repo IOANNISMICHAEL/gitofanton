@@ -9,6 +9,7 @@ import { EmbedBadge } from "@/components/item/embed-badge";
 import { SITE_URL, categoryLabel, formatStars, languageColor } from "@/lib/data";
 import { KIND_LABEL, PLACEHOLDER, getPage, installCommand, pagesGeneratedAt, type PageData, type PageKind, type Ref } from "@/lib/items";
 import indexingConfig from "../../../config/indexing.json";
+import { SubscribeForm } from "@/components/subscribe-form";
 
 const STALE_DAYS = 90;
 
@@ -226,6 +227,9 @@ export function ItemPage({ kind, path }: { kind: PageKind; path: string[] }) {
                 <GrowthChart hist={p.hist} gaps={p.gaps} today={p.g.today} asOf={asOf} />
               </NeonCard>
             ) : null}
+            <section aria-label="Weekly email" className="rounded-xl border border-border px-4 py-5">
+              <SubscribeForm variant="strip" />
+            </section>
             {p.t.length ? (
               <div className="flex flex-wrap gap-2">
                 {p.t.map((t) => (

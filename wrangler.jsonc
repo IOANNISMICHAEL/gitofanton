@@ -29,6 +29,10 @@
   "analytics_engine_datasets": [
     { "binding": "EVENTS", "dataset": "gitofanton_events" }
   ],
+  // Phase 6 (step 6): Resend segment/audience ID for confirmed weekly email subscribers (empty = skip sync).
+  "vars": {
+    "RESEND_AUDIENCE_ID": "bd979611-1310-4756-8ff6-237787d0957d"
+  },
   // Phase 3 (3.3): per-client rate limit for the remote MCP server at /mcp (free-plan binding).
   "ratelimits": [
     {
