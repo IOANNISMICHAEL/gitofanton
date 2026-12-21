@@ -27,11 +27,14 @@ jobs:
           cache-dependency-path: |
             pnpm-lock.yaml
             web/pnpm-lock.yaml
+            video/pnpm-lock.yaml
 
       - name: Install
         run: |
           pnpm install --frozen-lockfile
           pnpm --dir web install --frozen-lockfile
+          # pipeline tests import video/narrate.ts, whose types need kokoro-js
+          pnpm --dir video install --frozen-lockfile
 
       - name: Lint
         run: pnpm --dir web lint
