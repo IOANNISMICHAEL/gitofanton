@@ -9,7 +9,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "render": "node render.ts",
+    "render": "node render-repo.ts",
     "browser:ensure": "remotion browser ensure"
   },
   "dependencies": {

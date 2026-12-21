@@ -22,6 +22,22 @@ import {
 
 const MAX_VIDEO_BYTES = 20 * 1024 * 1024 // KV stops at 25 MiB
 const MAX_SECONDS = 50
+const TTS_TIMEOUT_MS = 3 * 60 * 1000
+
+async function withTimeout<T>(work: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  work.catch(() => {})
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), ms)
+      }),
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
 
 const arg = (name: string) => {
   const i = process.argv.indexOf(`--${name}`)
@@ -40,13 +56,20 @@ try {
   const size = await captureRepoPage({ chrome: browser.path, repo: input.name, out: join(publicDir, 'page.png') })
   const spec: RepoVideoSpec = { ...input, page: { file: 'page.png', ...size } }
 
-  // Unlike the old posts, a video without its voice is useless here: any failure stops the render.
-  const speak = await loadSpeaker(REPO_VOICE)
-  const voice: RepoVideoProps['voice'] = []
-  for (const [i, script] of repoScripts(spec).entries()) {
-    const file = `voice-${i}.wav`
-    voice.push({ file, durationSec: await speak(script, join(publicDir, file)) })
-  }
+  // Unlike the old posts, a video without its voice is useless here: any failure or timeout stops the render.
+  const voice = await withTimeout(
+    (async (): Promise<RepoVideoProps['voice']> => {
+      const speak = await loadSpeaker(REPO_VOICE)
+      const out: RepoVideoProps['voice'] = []
+      for (const [i, script] of repoScripts(spec).entries()) {
+        const file = `voice-${i}.wav`
+        out.push({ file, durationSec: await speak(script, join(publicDir, file)) })
+      }
+      return out
+    })(),
+    TTS_TIMEOUT_MS,
+    'Kokoro TTS timed out after 3 minutes while loading the voice model or generating audio',
+  )
   const seconds = repoTotalFrames(voice) / REPO_FPS
   if (seconds > MAX_SECONDS) throw new Error(`Video would be ${seconds.toFixed(0)} s; the limit is ${MAX_SECONDS} s. Shorten the script.`)
 

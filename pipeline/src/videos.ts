@@ -168,13 +168,19 @@ function text(v: unknown, where: string, max: number): string {
 
 const words = (s: string) => s.split(/\s+/).filter(Boolean).length
 
-/** On-screen numbers must appear in the repo's own text, so nothing is made up. */
+/** On-screen numbers must appear as whole numbers in the repo's own text, so nothing is made up. */
+// Spelled-out numbers in say cannot be checked reliably here; the Producer and the owner check those.
 function numbersFromSource(s: string, source: string, where: string) {
+  const sourceNums = new Set(
+    (source.replace(/(\d),(?=\d{3}(?:,\d{3})*(?!\d))/g, '$1').match(/\d[\d.]*/g) ?? []).map((n) => n.replace(/\.+$/, '')),
+  )
   for (const n of s.match(/\d[\d,.]*/g) ?? []) {
     const digits = n.replace(/[,.]+$/, '').replace(/,/g, '')
-    if (!source.replace(/(\d),(?=\d)/g, '$1').includes(digits)) throw new Error(`${where}: the number ${n} is not in the README`)
+    if (!sourceNums.has(digits)) throw new Error(`${where}: the number ${n} is not in the README`)
   }
 }
+
+const normAlnum = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '')
 
 export function validateScript(raw: string, picks: Picks): { script: VideoScript; pick: Pick } {
   if (raw.length > 6000) throw new Error('Script is too long (6000 characters max)')
@@ -210,6 +216,11 @@ export function validateScript(raw: string, picks: Picks): { script: VideoScript
     scenes: o.scenes.map((s, i) => scene(s, `scenes[${i}]`)),
     ...(o.closing === undefined ? {} : { closing: text(o.closing, 'closing', LIMITS.closing) }),
   }
+  const toolKey = normAlnum(script.tool)
+  const inPick = [pick.repo, pick.untrusted_description ?? '', pick.untrusted_readme].some((s) => normAlnum(s).includes(toolKey))
+  if (!toolKey || !inPick) throw new Error(`tool "${script.tool}" does not match the repo name, description or README`)
+  script.tags.forEach((t, i) => numbersFromSource(t, source, `tags[${i}]`))
+  if (script.closing !== undefined) numbersFromSource(script.closing, source, 'closing')
   if (!/^meet /i.test(script.scenes[0].say)) throw new Error('scenes[0].say must start with "Meet <tool>"')
   const total = [script.hook, ...script.scenes].reduce((n, s) => n + words(s.say), 0)
   if (total < LIMITS.minWords || total > LIMITS.maxWords) {

@@ -1,20 +1,17 @@
-// Public post draft and video endpoints (Phase 6 step 5):
-//   GET|HEAD /api/posts/<YYYY-MM-DD>      -> KV `post:<date>` JSON (cache 5 min)
-//   GET|HEAD /api/posts/latest            -> latest post JSON (via KV `post:latest` or `post:` listing)
-//   GET|HEAD /api/posts/<date>-1 | -2      -> that day's first or second repo video (KV `post:<date>-<n>`)
-//   GET|HEAD /api/posts/<date>-picks       -> repos the day's videos may use (KV `post:<date>-picks`)
-//   GET|HEAD /media/posts/<date>[-1|-2].mp4 -> KV `postvideo:<id>` MP4 with HEAD + HTTP Range support
-//   GET|HEAD /media/posts/<date>-1|-2.jpg  -> KV `postsheet:<id>` contact sheet of the video
+// Public repo-video endpoints (Phase 6):
+//   GET|HEAD /api/posts/<YYYY-MM-DD>-1 | -2    -> that day's first or second repo video (KV `post:<date>-<n>`)
+//   GET|HEAD /api/posts/<YYYY-MM-DD>-picks     -> repos the day's videos may use (KV `post:<date>-picks`)
+//   GET|HEAD /media/posts/<YYYY-MM-DD>-1|-2.mp4 -> KV `postvideo:<id>` MP4 with HEAD + HTTP Range support
+//   GET|HEAD /media/posts/<YYYY-MM-DD>-1|-2.jpg -> KV `postsheet:<id>` contact sheet of the video
 // Strict path validation ensures no other KV keys (e.g. state, urls, featured, snapshots) are ever readable.
 
 export const POST_JSON_CACHE = 'public, max-age=300'
 export const POST_VIDEO_CACHE = 'public, max-age=3600'
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
-const POST_API_RE = /^\/api\/posts\/((\d{4}-\d{2}-\d{2})(?:-(?:1|2|picks))?)$/
-const POST_MEDIA_RE = /^\/media\/posts\/((\d{4}-\d{2}-\d{2})(?:-[12])?)\.mp4$/
+const POST_API_RE = /^\/api\/posts\/((\d{4}-\d{2}-\d{2})-(?:1|2|picks))$/
+const POST_MEDIA_RE = /^\/media\/posts\/((\d{4}-\d{2}-\d{2})-[12])\.mp4$/
 const POST_SHEET_RE = /^\/media\/posts\/((\d{4}-\d{2}-\d{2})-[12])\.jpg$/
-const POST_KEY_RE = /^post:(\d{4}-\d{2}-\d{2})$/
 
 export function isValidPostDate(date: string): boolean {
   if (!DATE_RE.test(date)) return false
@@ -23,11 +20,10 @@ export function isValidPostDate(date: string): boolean {
   return new Date(ms).toISOString().slice(0, 10) === date
 }
 
-export function parsePostApiPath(pathname: string): { kind: 'latest' } | { kind: 'date'; date: string } | null {
-  if (pathname === '/api/posts/latest') return { kind: 'latest' }
+export function parsePostApiPath(pathname: string): string | null {
   const m = pathname.match(POST_API_RE)
   if (!m) return null
-  return isValidPostDate(m[2]) ? { kind: 'date', date: m[1] } : null
+  return isValidPostDate(m[2]) ? m[1] : null
 }
 
 export function parsePostMediaPath(pathname: string): string | null {
@@ -91,44 +87,16 @@ const methodNotAllowed = () =>
     headers: { allow: 'GET, HEAD', 'cache-control': 'no-store' },
   })
 
-async function resolveLatestDate(kv: KVNamespace): Promise<string | null> {
-  const raw = await kv.get('post:latest', 'text')
-  if (raw) {
-    try {
-      const parsed = JSON.parse(raw) as { date?: unknown } | string
-      const d = typeof parsed === 'string' ? parsed : typeof parsed?.date === 'string' ? parsed.date : null
-      if (d && isValidPostDate(d)) return d
-    } catch {
-      const trimmed = raw.trim()
-      if (isValidPostDate(trimmed)) return trimmed
-    }
-  }
-
-  // Fallback when `post:latest` has not been written yet: scan `post:` date keys only.
-  if (typeof kv.list !== 'function') return null
-  const listed = await kv.list({ prefix: 'post:' })
-  let latest: string | null = null
-  for (const k of listed.keys) {
-    const m = k.name.match(POST_KEY_RE)
-    if (!m || !isValidPostDate(m[1])) continue
-    if (!latest || m[1] > latest) latest = m[1]
-  }
-  return latest
-}
-
 export async function handlePostApi(
   request: Request,
   env: { STATE?: KVNamespace },
   url: URL,
 ): Promise<Response> {
   if (request.method !== 'GET' && request.method !== 'HEAD') return methodNotAllowed()
-  const parsed = parsePostApiPath(url.pathname)
-  if (!parsed || !env.STATE) return jsonNotFound()
+  const id = parsePostApiPath(url.pathname)
+  if (!id || !env.STATE) return jsonNotFound()
 
-  const date = parsed.kind === 'latest' ? await resolveLatestDate(env.STATE) : parsed.date
-  if (!date) return jsonNotFound()
-
-  const body = await env.STATE.get(`post:${date}`, 'text')
+  const body = await env.STATE.get(`post:${id}`, 'text')
   if (body === null) return jsonNotFound()
 
   const headers: Record<string, string> = {
@@ -152,15 +120,15 @@ export async function handlePostMedia(
       headers: { 'content-type': 'image/jpeg', 'cache-control': POST_JSON_CACHE, 'x-content-type-options': 'nosniff' },
     })
   }
-  const date = parsePostMediaPath(url.pathname)
-  if (!date || !env.STATE) {
+  const id = parsePostMediaPath(url.pathname)
+  if (!id || !env.STATE) {
     return new Response('Not Found', {
       status: 404,
       headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
     })
   }
 
-  const buf = await env.STATE.get(`postvideo:${date}`, 'arrayBuffer')
+  const buf = await env.STATE.get(`postvideo:${id}`, 'arrayBuffer')
   if (buf === null) {
     return new Response('Not Found', {
       status: 404,

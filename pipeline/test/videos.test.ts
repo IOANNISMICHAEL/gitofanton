@@ -16,7 +16,8 @@ import { pruneFeatured } from '../src/posts.ts'
 import { musicVolume } from '../../video/src/repo.ts'
 
 const DATE = '2026-12-22'
-const README = `Arke is a free file manager. It handles 100,000 files. Copies 20,000 files in 22 s. ${'More text. '.repeat(80)}`
+const README = `Arke is a free file manager. It handles 100,000 files. Copies 20,000 files in 22 s. Built since 1999, v3.5. ${'More text. '.repeat(80)}`
+const HYPER_README = `HyperFrames is an open source AI video editor for Mac, Windows, Linux. ${'More text. '.repeat(80)}`
 const picks: Picks = {
   date: DATE,
   generated_at: '',
@@ -27,27 +28,43 @@ const picks: Picks = {
       url: 'https://github.com/Koimsurai/Arke', page: 'https://gitofanton.com/repo/koimsurai/arke/',
       untrusted_description: 'A file explorer', untrusted_readme: README,
     },
+    {
+      repo: 'heygen-com/hyperframes', id: 8, stars: 111268, gain: 5344, language: 'TypeScript', category: 'ai', topics: [], created: '2026-10-01',
+      url: 'https://github.com/heygen-com/hyperframes', page: 'https://gitofanton.com/repo/heygen-com/hyperframes/',
+      untrusted_description: 'Open source video editor', untrusted_readme: HYPER_README,
+    },
   ],
 }
-/** The approved Arke sample, in the shape the Copywriter sends. */
-const approved = () => {
-  const s = JSON.parse(readFileSync(new URL('../../video/samples/arke.json', import.meta.url), 'utf8'))
+const sampleToScript = (file: string, closing?: string) => {
+  const s = JSON.parse(readFileSync(new URL(`../../video/samples/${file}`, import.meta.url), 'utf8'))
   const scene = ({ title, caption, say }: Record<string, string>) => ({ title, caption, say })
-  return { repo: s.name, tool: s.tool, tags: s.tags, hook: scene(s.hook), scenes: s.scenes.map(scene), closing: "It's free and open source." }
+  return {
+    repo: s.name,
+    tool: s.tool,
+    tags: s.tags,
+    hook: scene(s.hook),
+    scenes: s.scenes.map(scene),
+    ...(closing === undefined ? {} : { closing }),
+  }
 }
+/** The approved Arke sample, in the shape the Copywriter sends. */
+const approved = () => sampleToScript('arke.json', "It's free and open source.")
 const check = (edit: (s: any) => void) => {
   const s = approved()
   edit(s)
   return validateScript(JSON.stringify(s), picks)
 }
 
-test('the approved Arke script passes and stats come from our data', () => {
+test('the approved samples pass and stats come from our data', () => {
   const { script, pick } = check(() => {})
   const spec = toSpec(script, pick, DATE, 1)
   assert.equal(spec.stars, 22058)
   assert.equal(spec.scenes[0].particle, 'Arke')
   assert.match(spec.outro.say, /^It's free and open source\. Find more at Git of Anton dot com\.$/)
   assert.throws(() => toSpec(script, pick, DATE, 3), /slot/)
+
+  const hyper = validateScript(JSON.stringify(sampleToScript('hyperframes.json')), picks)
+  assert.equal(hyper.script.tool, 'HyperFrames')
 })
 
 test('scripts that break the approved setup are rejected', () => {
@@ -61,6 +78,30 @@ test('scripts that break the approved setup are rejected', () => {
   assert.throws(() => check((s) => (s.stars = 1)), /unknown field/)
   assert.throws(() => check((s) => (s.scenes[0].say = 'This is Arke, a file manager.')), /Meet/)
   assert.throws(() => validateScript('x'.repeat(7000), picks), /too long/)
+})
+
+test('numbersFromSource checks whole numbers across scenes, tags and closing', () => {
+  // Whole numbers only: "99" must not match "1999", "5" must not match "3.5"
+  assert.throws(() => check((s) => (s.scenes[1].title = '99 files')), /not in the README/)
+  assert.throws(() => check((s) => (s.scenes[1].title = '5x faster')), /not in the README/)
+  // Comma-grouped numbers and decimals match their whole values
+  check((s) => (s.scenes[1].title = '20,000 files in 22 s'))
+  check((s) => (s.scenes[1].title = '20000 files'))
+  check((s) => (s.scenes[1].caption = 'Version 3.5 since 1999.'))
+  // tags and closing are also checked
+  assert.throws(() => check((s) => (s.tags = ['Windows 11'])), /tags\[0\].*not in the README/)
+  check((s) => (s.tags = ['v3.5', 'open source']))
+  assert.throws(() => check((s) => (s.closing = 'Trusted by 99 teams.')), /closing.*not in the README/)
+  check((s) => (s.closing = 'Open source since 1999.'))
+  // closing does not count towards the 45-95 word limit on hook + scenes
+  check((s) => (s.closing = 'One two three four five six seven eight nine ten eleven twelve.'))
+})
+
+test('tool must match the repo name, description or README', () => {
+  assert.throws(() => check((s) => (s.tool = 'OtherTool')), /tool.*does not match/)
+  assert.throws(() => check((s) => (s.tool = '---')), /tool.*does not match/)
+  // Matches case-insensitively and ignoring punctuation (e.g. "File-Explorer" matches "A file explorer")
+  check((s) => (s.tool = 'File-Explorer'))
 })
 
 test('a repo never gets a second video, even after a rename or years later', () => {

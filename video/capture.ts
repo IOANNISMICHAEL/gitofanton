@@ -94,7 +94,29 @@ export async function captureRepoPage(opts: { chrome: string; repo: string; out:
     writeFileSync(opts.out, Buffer.from(shot.data, 'base64'))
     return { width: PAGE_CSS.width * PAGE_CSS.scale, height: height * PAGE_CSS.scale }
   } finally {
+    const waitExit = (ms: number) =>
+      proc.exitCode !== null || proc.signalCode !== null
+        ? Promise.resolve(true)
+        : new Promise<boolean>((resolve) => {
+            const onExit = () => {
+              clearTimeout(timer)
+              resolve(true)
+            }
+            const timer = setTimeout(() => {
+              proc.off('exit', onExit)
+              resolve(false)
+            }, ms)
+            proc.once('exit', onExit)
+          })
     proc.kill()
-    rmSync(profile, { recursive: true, force: true, maxRetries: 5 })
+    if (!(await waitExit(5000))) {
+      proc.kill('SIGKILL')
+      await waitExit(2000)
+    }
+    try {
+      rmSync(profile, { recursive: true, force: true, maxRetries: 5 })
+    } catch (err) {
+      console.warn(`Warning: failed to remove Chrome profile ${profile}: ${err instanceof Error ? err.message : String(err)}`)
+    }
   }
 }
