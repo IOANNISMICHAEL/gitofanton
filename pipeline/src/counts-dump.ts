@@ -22,18 +22,25 @@ export const COUNTS_ROW_LIMIT = 50_000
 /** Analytics Engine keeps 3 months: at most this many missed weeks are caught up. */
 export const COUNTS_MAX_WEEKS = 12
 
-/** Rows kept per day (one query a day): a capped week keeps the top counts of all 7 days, never drops later days. */
+/** Rows kept per day: a capped week keeps the top counts of all 7 days, never drops later days. */
 export const COUNTS_DAY_LIMIT = Math.floor(COUNTS_ROW_LIMIT / 7)
 
-/** Counts per event, page and detail for one day, biggest first. Dates are YYYY-MM-DD (validated: they go into SQL). */
-export function countsSql(from: string, to: string) {
+export type EventScope = 'all' | 'core' | 'og'
+
+/**
+ * Counts per event, page and detail for one day, biggest first. Dates are YYYY-MM-DD (validated: they go into SQL).
+ * `scope: 'core'` queries non-`og` events (badge, click, mcp, etc.) so high-cardinality `/og/` traffic can never evict them.
+ */
+export function countsSql(from: string, to: string, limit = COUNTS_DAY_LIMIT, scope: EventScope = 'all') {
   for (const d of [from, to]) if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) throw new Error(`bad date ${d}`)
+  if (!Number.isInteger(limit) || limit < 1 || limit > COUNTS_DAY_LIMIT) throw new Error(`bad limit ${limit}`)
+  const scopeFilter = scope === 'core' ? " AND blob1 != 'og'" : scope === 'og' ? " AND blob1 = 'og'" : ''
   return `SELECT formatDateTime(timestamp, '%Y-%m-%d') AS day, blob1 AS event, blob2 AS path, blob3 AS detail, SUM(_sample_interval) AS n
 FROM ${EVENTS_DATASET}
-WHERE timestamp >= toDateTime('${from} 00:00:00') AND timestamp < toDateTime('${to} 00:00:00')
+WHERE timestamp >= toDateTime('${from} 00:00:00') AND timestamp < toDateTime('${to} 00:00:00')${scopeFilter}
 GROUP BY day, event, path, detail
 ORDER BY n DESC
-LIMIT ${COUNTS_DAY_LIMIT}
+LIMIT ${limit}
 FORMAT JSON`
 }
 
@@ -62,9 +69,18 @@ export async function dumpCounts(now: Date, lastWeek: string | undefined, run = 
     const rows: CountRow[] = []
     let truncated = false
     for (let d = from; d < to; d = addDays(d, 1)) {
-      const day = await run(countsSql(d, addDays(d, 1)))
-      if (day.length >= COUNTS_DAY_LIMIT) truncated = true
-      rows.push(...day)
+      const next = addDays(d, 1)
+      // Query non-og events (badge, click, mcp, etc.) first so crawler/high-cardinality og rows never evict them.
+      const core = await run(countsSql(d, next, COUNTS_DAY_LIMIT, 'core'))
+      rows.push(...core)
+      const ogLimit = COUNTS_DAY_LIMIT - core.length
+      if (core.length >= COUNTS_DAY_LIMIT || ogLimit <= 0) {
+        truncated = true
+      } else {
+        const og = await run(countsSql(d, next, ogLimit, 'og'))
+        if (og.length >= ogLimit) truncated = true
+        rows.push(...og)
+      }
     }
     await put(`counts:${from}`, gzipJson({ from, to, generatedAt: now.toISOString(), dataset: EVENTS_DATASET, rows, truncated }))
     log('counts dump', { week: from, rows: rows.length })

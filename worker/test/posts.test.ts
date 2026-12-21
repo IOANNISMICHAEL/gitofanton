@@ -274,8 +274,15 @@ test('two videos a day: picks, entries, MP4 and contact sheet', async () => {
   assert.equal((await call('/api/posts/2026-12-22-1')).status, 404)
   assert.equal((await call('/media/posts/2026-12-22-2.mp4')).headers.get('content-type'), 'video/mp4')
   const sheet = await call('/media/posts/2026-12-22-2.jpg')
+  assert.equal(sheet.status, 200)
   assert.equal(sheet.headers.get('content-type'), 'image/jpeg')
+  assert.equal(sheet.headers.get('content-length'), '2')
   assert.equal((await sheet.arrayBuffer()).byteLength, 2)
+  const sheetHead = await call('/media/posts/2026-12-22-2.jpg', { method: 'HEAD' })
+  assert.equal(sheetHead.status, 200)
+  assert.equal(sheetHead.headers.get('content-type'), 'image/jpeg')
+  assert.equal(sheetHead.headers.get('content-length'), '2')
+  assert.equal((await sheetHead.arrayBuffer()).byteLength, 0)
   for (const bad of ['/api/posts/2026-12-22-3', '/api/posts/2026-02-30-1', '/media/posts/2026-12-22-picks.mp4', '/media/posts/2026-12-22.jpg', '/media/posts/2026-12-22-1.jpg']) {
     assert.equal((await call(bad)).status, 404, bad)
   }
@@ -290,6 +297,7 @@ test('GET/HEAD /media/posts/<date>-<slot>-cover.jpg returns 200 JPEG from KV and
   const ok = await call('/media/posts/2026-12-21-1-cover.jpg')
   assert.equal(ok.status, 200)
   assert.equal(ok.headers.get('content-type'), 'image/jpeg')
+  assert.equal(ok.headers.get('content-length'), String(jpg.byteLength))
   assert.equal(ok.headers.get('cache-control'), POST_JSON_CACHE)
   assert.equal(ok.headers.get('x-content-type-options'), 'nosniff')
   assert.deepEqual(new Uint8Array(await ok.arrayBuffer()), jpg)
@@ -297,6 +305,7 @@ test('GET/HEAD /media/posts/<date>-<slot>-cover.jpg returns 200 JPEG from KV and
   const head = await call('/media/posts/2026-12-21-1-cover.jpg', { method: 'HEAD' })
   assert.equal(head.status, 200)
   assert.equal(head.headers.get('content-type'), 'image/jpeg')
+  assert.equal(head.headers.get('content-length'), String(jpg.byteLength))
   assert.equal((await head.arrayBuffer()).byteLength, 0)
 
   const missing = await call('/media/posts/2026-12-21-2-cover.jpg')

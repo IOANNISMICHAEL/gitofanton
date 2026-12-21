@@ -79,8 +79,30 @@ export async function fallback(env: { ASSETS: Fetcher }, origin: string) {
   return new Response(r.body, { headers: { 'content-type': 'image/png', 'cache-control': FALLBACK_CACHE } })
 }
 
+/**
+ * Known generic search, SEO, and AI crawlers that scrape <meta property="og:image"> across thousands of pages.
+ * Carefully excludes social/chat link-preview fetchers (Twitterbot, LinkedInBot, Slackbot, Discordbot,
+ * facebookexternalhit, Facebot, WhatsApp, TelegramBot, Bluesky, Mastodon, Applebot/iMessage, Pinterest,
+ * Embedly, SkypeUriPreview) and regular browsers. Note: matches Applebot-Extended, NOT Applebot.
+ */
+const GENERIC_CRAWLER_RE =
+  /\b(?:googlebot(?:-[a-z]+)?|googleother|google-extended|adsbot-google|mediapartners-google|bingbot|msnbot|adidxbot|bytespider|ahrefsbot|ahrefssiteaudit|semrushbot|siteauditbot|mj12bot|dotbot|gptbot|oai-searchbot|claudebot|claude-searchbot|anthropic-ai|amazonbot|yandex(?:bot|images|mobilebot|renderresources)|baiduspider|sogou|petalbot|dataforseobot|barkrowler|blexbot|applebot-extended|ccbot|duckduckbot|seznambot|mojeekbot|qwantify|perplexitybot|diffbot|meta-externalagent|imagesiftbot|omgilibot|timpibot|rogerbot|serpstatbot|screaming frog)\b/i
+
+export function isGenericCrawler(userAgent: string | null | undefined): boolean {
+  return Boolean(userAgent && GENERIC_CRAWLER_RE.test(userAgent))
+}
+
 /** `path`: already validated page path, e.g. "repo/owner/name". Counts loads of known cards only. */
-export async function ogImage(env: { ASSETS: Fetcher; IMAGES: ImagesBinding; EVENTS?: AnalyticsEngineDataset }, origin: string, path: string, ctx: ExecutionContext, cache: Cache): Promise<Response> {
+export async function ogImage(
+  env: { ASSETS: Fetcher; IMAGES: ImagesBinding; EVENTS?: AnalyticsEngineDataset },
+  origin: string,
+  path: string,
+  ctx: ExecutionContext,
+  cache: Cache,
+  userAgent?: string | null,
+): Promise<Response> {
+  // Serve the static /og.png fallback directly to generic crawlers (0 Images transforms, 0 cache pollution, 0 og inflation).
+  if (isGenericCrawler(userAgent)) return fallback(env, origin)
   // The shard is read once per isolate; it also gives the frozen week the cache key needs.
   let card: Card | null = null
   try {

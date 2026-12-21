@@ -6,12 +6,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   APPS_BATCH_SIZE,
+  DIR_ICON_PROBES,
   buildAppsPayload,
   classifyAsset,
   detectPlatforms,
   isSafeIconPath,
   parseAppNode,
+  pickIconFromProbes,
   pickIconPath,
+  planIconProbes,
   selectAppCandidates,
   writeApps,
   type AppsData,
@@ -107,11 +110,85 @@ test('classifyAsset maps installer extensions and platform-named archives', () =
     ['release-2026.tar.gz', null],
     ['emacs-30.1.tar.gz', null], // "mac" inside "emacs" must not match macOS
     ['sbom.spdx.json', null],
+    // Rejected non-apps: browser extensions, shaders, debug/docs/sdk/man/headers/completions/FreeBSD
+    ['gpui-shaders-macos-metal.tar.gz', null],
+    ['app-shader-windows-x64.zip', null],
+    ['github-chinese-1.9.0-safari-macos.zip', null],
+    ['myext-1.0.0-chrome-macos.zip', null],
+    ['myext-1.0.0-firefox-linux.tar.gz', null],
+    ['myext-1.0.0-edge-windows.zip', null],
+    ['tool-browser-ext-macos.zip', null],
+    ['tool-extension-windows.zip', null],
+    ['solidcraft-0.68.0-windows-x64.pdb.zip', null],
+    ['luxir-0.1.0-linux-x86_64-v2-debug.tar.gz', null],
+    ['photocraft-0.24.6-windows-x64-symbols.zip', null],
+    ['libfoo-headers-linux-x64.tar.gz', null],
+    ['libfoo-sdk-macos-arm64.tar.gz', null],
+    ['foo-man-linux.tar.gz', null],
+    ['foo-docs-macos.zip', null],
+    ['foo-completions-linux.tar.gz', null],
+    ['photocraft-0.24.6-freebsd-aarch64.pkg', null],
+    ['RELEASES-osx-x64', null],
   ]
 
   for (const [name, expected] of cases) {
     assert.equal(classifyAsset(name), expected, `classifyAsset(${JSON.stringify(name)})`)
   }
+})
+
+test('detectPlatforms handles >30 release assets without losing trailing macOS/Windows installers', () => {
+  const linuxAssets = Array.from({ length: 40 }, (_, i) => `craft-anything-0.7.0-linux-part${i}.deb`)
+  const platforms = detectPlatforms([
+    'craft-anything-0.7.0-freebsd-aarch64.pkg',
+    'SHA256SUMS.txt',
+    ...linuxAssets,
+    'craft-anything-0.7.0-macos-universal.dmg',
+    'craft-anything-0.7.0-windows-x64.msi',
+  ])
+  assert.deepEqual(platforms, ['macos', 'windows', 'linux'])
+})
+
+test('detectPlatforms classifies cross-platform raw CLI releases with extensionless Unix binaries', () => {
+  // BitterSecurity/Decepticon pattern
+  assert.deepEqual(
+    detectPlatforms([
+      'decepticon-windows-amd64.exe',
+      'decepticon-windows-arm64.exe',
+      'decepticon-darwin-arm64',
+      'decepticon-darwin-amd64',
+      'decepticon-linux-arm64',
+      'decepticon-linux-amd64',
+      'checksums.txt',
+    ]),
+    ['macos', 'windows', 'linux'],
+  )
+  // hindsightai/hindsight pattern
+  assert.deepEqual(
+    detectPlatforms([
+      'hindsight_api-1.4.0-py3-none-any.whl',
+      'hindsight-windows-amd64.exe',
+      'hindsight-darwin-arm64',
+      'hindsight-darwin-amd64',
+      'hindsight-linux-arm64',
+      'hindsight-linux-amd64',
+    ]),
+    ['macos', 'windows', 'linux'],
+  )
+  // Rust triple pattern
+  assert.deepEqual(
+    detectPlatforms([
+      'rustxng-v1.2.0-x86_64-pc-windows-msvc.exe',
+      'rustxng-v1.2.0-aarch64-apple-darwin',
+      'rustxng-v1.2.0-x86_64-unknown-linux-gnu',
+    ]),
+    ['macos', 'windows', 'linux'],
+  )
+  // Extensionless Squirrel manifest must not trigger macOS even alongside a Windows .exe
+  assert.deepEqual(detectPlatforms(['Meitou-Setup.exe', 'RELEASES-osx-x64']), ['windows'])
+  // Pure non-app releases with no definitive binary stay rejected
+  assert.deepEqual(detectPlatforms(['gpui-shaders-macos-metal.tar.gz', 'gpui-shaders-macos-metal.tar.gz.sha256']), [])
+  assert.deepEqual(detectPlatforms(['github-chinese-1.9.0-safari-macos.zip', 'github-chinese-1.9.0-chrome.crx']), [])
+  assert.deepEqual(detectPlatforms(['notes-darwin-arm64', 'notes-linux-amd64']), [])
 })
 
 test('detectPlatforms deduplicates and returns canonical platform order', () => {
@@ -184,7 +261,99 @@ test('isSafeIconPath rejects traversal, absolute paths, and non-raster extension
   assert.equal(isSafeIconPath('../secret.png'), false)
   assert.equal(isSafeIconPath('/icon.png'), false)
   assert.equal(isSafeIconPath('logo.svg'), false)
+  assert.equal(isSafeIconPath('favicon.ico'), false)
   assert.equal(isSafeIconPath('assets/icon.png?raw=1'), false)
+})
+
+test('planIconProbes targets only existing top-level directories and stays worker-safe', () => {
+  const probes = planIconProbes([
+    { name: 'src', type: 'tree' },
+    { name: 'src-tauri', type: 'tree' },
+    { name: 'docs', type: 'tree' },
+    { name: 'assets', type: 'blob' }, // file named "assets" is not a directory
+  ])
+  const paths = probes.map((p) => p.path)
+  assert.ok(paths.includes('src-tauri/icons'))
+  assert.ok(paths.includes('docs/images'))
+  assert.equal(paths.includes('assets'), false)
+  assert.equal(paths.includes('android/app/src/main/res/mipmap-xxxhdpi'), false)
+
+  // Every configured probe path must be compatible with worker/src/icon.ts segment limits.
+  for (const specs of Object.values(DIR_ICON_PROBES)) {
+    for (const spec of specs) {
+      const segs = spec.path.split('/')
+      assert.ok(segs.length <= 7, `probe dir too deep for worker: ${spec.path}`)
+      if (spec.kind === 'blob') {
+        assert.equal(isSafeIconPath(spec.path), true, `unsafe blob probe: ${spec.path}`)
+      }
+    }
+  }
+})
+
+test('pickIconFromProbes prefers dedicated high-res raster icons and skips UI/sponsor/SVG assets', () => {
+  const tauriProbes = planIconProbes([
+    { name: 'src-tauri', type: 'tree' },
+    { name: 'docs', type: 'tree' },
+  ])
+  const tauriIdx = tauriProbes.findIndex((p) => p.path === 'src-tauri/icons')
+  const docsImgIdx = tauriProbes.findIndex((p) => p.path === 'docs/images')
+  assert.equal(
+    pickIconFromProbes(tauriProbes, {
+      [`p${tauriIdx}`]: {
+        entries: [
+          { name: '32x32.png', type: 'blob' },
+          { name: '128x128.png', type: 'blob' },
+          { name: 'icon.icns', type: 'blob' },
+          { name: 'icon.ico', type: 'blob' },
+          { name: 'StoreLogo.png', type: 'blob' },
+        ],
+      },
+      [`p${docsImgIdx}`]: {
+        entries: [{ name: 'logo.png', type: 'blob' }],
+      },
+    }),
+    'src-tauri/icons/128x128.png',
+  )
+
+  // Android mipmap webp launcher icon
+  const androidProbes = planIconProbes([{ name: 'android', type: 'tree' }])
+  const mipIdx = androidProbes.findIndex((p) => p.path === 'android/app/src/main/res/mipmap-xxxhdpi')
+  assert.equal(
+    pickIconFromProbes(androidProbes, {
+      [`p${mipIdx}`]: {
+        entries: [
+          { name: 'ic_launcher_round.webp', type: 'blob' },
+          { name: 'ic_launcher.webp', type: 'blob' },
+        ],
+      },
+    }),
+    'android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.webp',
+  )
+
+  // Rejects sponsor logos, wordmarks, UI button icons, and SVGs
+  const assetsProbes = planIconProbes([
+    { name: 'assets', type: 'tree' },
+    { name: 'docs', type: 'tree' },
+  ])
+  const assetsIdx = assetsProbes.findIndex((p) => p.path === 'assets')
+  const docsIdx = assetsProbes.findIndex((p) => p.path === 'docs/images')
+  assert.equal(
+    pickIconFromProbes(assetsProbes, {
+      [`p${assetsIdx}`]: {
+        entries: [
+          { name: 'help_icon.png', type: 'blob' },
+          { name: 'logo.svg', type: 'blob' },
+        ],
+      },
+      [`p${docsIdx}`]: {
+        entries: [
+          { name: 'sponsor-acme-logo.png', type: 'blob' },
+          { name: 'logo-wordmark-dark.png', type: 'blob' },
+        ],
+      },
+    }),
+    null,
+  )
 })
 
 test('parseAppNode extracts release metadata, platforms, and icon path', () => {

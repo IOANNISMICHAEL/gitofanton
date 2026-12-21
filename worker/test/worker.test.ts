@@ -5,7 +5,7 @@ import worker from '../src/index.ts'
 import { TRACKED, badgeSvg, escapeXml, themeOf } from '../src/badge.ts'
 import { clearCardCache, shardOf } from '../src/cards.ts'
 import { dataPoint } from '../src/events.ts'
-import { cardLines, cardText, mondayWeek, weekKey } from '../src/og.ts'
+import { cardLines, cardText, isGenericCrawler, mondayWeek, weekKey } from '../src/og.ts'
 import { chartPng } from '../src/png.ts'
 import { inflateSync } from 'node:zlib'
 import { githubRepo, normalizePagePath, parseCardPath } from '../src/paths.ts'
@@ -235,6 +235,81 @@ test('og route: /og.png unreadable -> redirect to it, never a 5xx', async () => 
   const r = await w.call('/og/repo/x/y.png')
   assert.equal(r.status, 302)
   assert.equal(r.headers.get('location'), `${ORIGIN}/og.png`)
+})
+
+test('isGenericCrawler matches generic search/SEO/AI crawlers and never blocks social previews or Applebot', () => {
+  const blocked = [
+    'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+    'Googlebot-Image/1.0',
+    'Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)',
+    'Mozilla/5.0 (Linux; Android 5.0) AppleWebKit/537.36 (KHTML, like Gecko) Mobile Safari/537.36 (compatible; Bytespider)',
+    'Mozilla/5.0 (compatible; AhrefsBot/7.0; +http://ahrefs.com/robot/)',
+    'Mozilla/5.0 (compatible; SemrushBot/7~bl; +http://www.semrush.com/bot.html)',
+    'Mozilla/5.0 (compatible; MJ12bot/v1.4.8; http://mj12bot.com/)',
+    'Mozilla/5.0 (compatible; DotBot/1.2; +https://opensiteexplorer.org/dotbot)',
+    'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; GPTBot/1.2; +https://openai.com/gptbot',
+    'OAI-SearchBot/1.0; +https://openai.com/searchbot',
+    'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ClaudeBot/1.0; +claudebot@anthropic.com)',
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_10_1) AppleWebKit/600.2.5 (KHTML, like Gecko) Version/8.0.2 Safari/600.2.5 (Amazonbot/0.1)',
+    'Mozilla/5.0 (compatible; YandexBot/3.0; +http://yandex.com/bots)',
+    'Mozilla/5.0 (compatible; Baiduspider/2.0; +http://www.baidu.com/search/spider.html)',
+    'Sogou web spider/4.0(+http://www.sogou.com/docs/help/webmasters.htm#07)',
+    'Mozilla/5.0 (Linux; Android 7.0;) AppleWebKit/537.36 (KHTML, like Gecko) Mobile Safari/537.36 (compatible; PetalBot)',
+    'Mozilla/5.0 (compatible; DataForSeoBot/1.0; +https://dataforseo.com/dataforseo-bot)',
+    'Mozilla/5.0 (compatible; Barkrowler/0.9; +https://babbar.tech/crawler)',
+    'Mozilla/5.0 (compatible; BLEXBot/1.0; +http://webmeup-crawler.com/)',
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) (Applebot-Extended/0.1)',
+    'CCBot/2.0 (https://commoncrawl.org/faq/)',
+  ]
+  for (const ua of blocked) assert.equal(isGenericCrawler(ua), true, ua)
+
+  const allowed = [
+    null,
+    undefined,
+    '',
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    'Twitterbot/1.0',
+    'LinkedInBot/1.0 (compatible; Mozilla/5.0; Apache-HttpClient +http://www.linkedin.com)',
+    'Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)',
+    'Slack-ImgProxy (+https://api.slack.com/robots)',
+    'Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)',
+    'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)',
+    'Facebot',
+    'WhatsApp/2.23.20.0',
+    'TelegramBot (like TwitterBot)',
+    'Mozilla/5.0 (compatible; Bluesky Cardyb/1.1; +mailto:support@bsky.app)',
+    'http.rb/5.1.1 (Mastodon/4.2.0; +https://mastodon.social/)',
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/13.1.1 Safari/605.1.15 (Applebot/0.1; +http://www.apple.com/go/applebot)',
+    'Pinterest/0.2 (+https://www.pinterest.com/bot.html)',
+    'Mozilla/5.0 (compatible; Embedly/0.2; +http://support.embed.ly/)',
+    'Mozilla/5.0 (Windows NT 6.1; WOW64) SkypeUriPreview Preview/0.5',
+  ]
+  for (const ua of allowed) assert.equal(isGenericCrawler(ua), false, String(ua))
+})
+
+test('og route serves static /og.png to generic crawlers (0 Images transforms, 0 cache pollution, 0 og inflation) while rendering for social previewers', async () => {
+  const w = setup({ 'repo/a/b': { k: 'Repository', n: 'a/b', s: 1234, w: '2026-12-14' } })
+  // Generic crawler hits first: gets HTTP 200 static /og.png, triggers 0 renders, 0 events, and does not poison edge cache.
+  const botRes = await w.call('/og/repo/a/b.png', { headers: { 'user-agent': 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)' } })
+  assert.equal(botRes.status, 200)
+  assert.equal(botRes.headers.get('content-type'), 'image/png')
+  assert.deepEqual(await bytes(botRes), OG_PNG)
+  assert.equal(w.renders.length, 0)
+  assert.equal(w.points.length, 0)
+  assert.equal(w.store.size, 0)
+
+  // Social link preview fetcher hits next: gets the full rendered card through Images and records 1 og event.
+  const socialRes = await w.call('/og/repo/a/b.png', { headers: { 'user-agent': 'Twitterbot/1.0' } })
+  assert.equal(socialRes.status, 200)
+  assert.deepEqual(await bytes(socialRes), PNG)
+  assert.equal(w.renders.length, 1)
+  assert.equal(w.points.length, 1)
+
+  // iMessage / Applebot (not Applebot-Extended) is allowed through (hits edge cache from above, still gets rendered card).
+  const appleRes = await w.call('/og/repo/a/b.png', { headers: { 'user-agent': 'Mozilla/5.0 (Applebot/0.1; +http://www.apple.com/go/applebot)' } })
+  assert.equal(appleRes.status, 200)
+  assert.deepEqual(await bytes(appleRes), PNG)
+  assert.equal(w.points.length, 2)
 })
 
 // ---------- counts: no personal data ----------

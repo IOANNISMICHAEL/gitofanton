@@ -4,7 +4,8 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CATEGORIES } from './config.ts'
-import { loadBestRanks, type RankRow } from './best-ranks.ts'
+import type { RankRow } from './best-ranks.ts'
+import { d1 } from './cf.ts'
 import { weekStart } from './counts-dump.ts'
 import { readDayCache, writeDayCache } from './day-cache.ts'
 import type { PageData, PageKind } from './items.ts'
@@ -68,21 +69,48 @@ export function bestPerItem(rows: Iterable<RankRow>): Map<string, Best> {
 export const bestText = (b: Best, labels: Record<string, string>) =>
   `#${b.rank} ${LIST_TEXT[b.list]}${b.category !== 'all' ? ` in ${labels[b.category] ?? b.category}` : ''}`
 
-/**
- * Stored best ranks of every page's item, read from D1 once per UTC day (pipeline cache), merged with
- * this run's ranks and written back, so later runs the same day need no reads.
- */
-export async function pageBestRanks(cacheDir: string, items: string[], current: RankRow[], now: Date): Promise<RankRow[]> {
-  const today = utcDay(now)
-  const name = 'card-best-ranks.v1'
-  let stored = readDayCache<RankRow[]>(cacheDir, name, today)
-  if (!stored) {
-    const m = await loadBestRanks(items)
-    stored = [...m].map(([k, rank]) => {
-      const [item, list, category] = k.split('\u0000')
-      return { item, list, category, rank }
-    })
+const ALL_BEST_RANKS_PAGE = 20_000
+
+type BestRankDbRow = { item: string; list: string; category: string; best_rank: number }
+
+/** Every stored best rank in D1, read via keyset pagination on the primary key. */
+export async function loadAllBestRanks(): Promise<RankRow[]> {
+  const out: RankRow[] = []
+  let after: [string, string, string] | null = null
+  for (;;) {
+    const res = after
+      ? await d1<BestRankDbRow>(
+          'SELECT item, list, category, best_rank FROM best_ranks WHERE (item, list, category) > (?1, ?2, ?3) ORDER BY item, list, category LIMIT ?4',
+          [after[0], after[1], after[2], ALL_BEST_RANKS_PAGE],
+        )
+      : await d1<BestRankDbRow>(
+          'SELECT item, list, category, best_rank FROM best_ranks ORDER BY item, list, category LIMIT ?1',
+          [ALL_BEST_RANKS_PAGE],
+        )
+    const results: BestRankDbRow[] = res.results
+    for (const r of results) out.push({ item: r.item, list: r.list, category: r.category, rank: r.best_rank })
+    if (results.length < ALL_BEST_RANKS_PAGE) break
+    const last = results[results.length - 1]
+    after = [last.item, last.list, last.category]
   }
+  return out
+}
+
+/**
+ * Stored best ranks of every ranked item (including items that later dropped into long-tail), read from D1
+ * once per UTC day (pipeline cache), merged with this run's ranks and written back, so later runs the same
+ * day need no reads.
+ */
+export async function pageBestRanks(
+  cacheDir: string,
+  current: RankRow[],
+  now: Date,
+  loadAll: () => Promise<RankRow[]> = loadAllBestRanks,
+): Promise<RankRow[]> {
+  const today = utcDay(now)
+  const name = 'card-best-ranks.v2'
+  let stored = readDayCache<RankRow[]>(cacheDir, name, today)
+  if (!stored) stored = await loadAll()
   const merged = new Map<string, RankRow>()
   for (const r of [...stored, ...current]) {
     const k = `${r.item}\u0000${r.list}\u0000${r.category}`
@@ -188,12 +216,31 @@ export function restoreCards(outDir: string, goodDataDir: string) {
   return true
 }
 
-/** pages[i] belongs to items[i] ("repo:<id>" or "tool:<id>"). */
-export async function buildCards(outDir: string, cacheDir: string, pages: PageData[], items: string[], repos: Scored[], current: RankRow[], now: Date) {
+export type BuildCardsExtra = {
+  longTailPages?: PageData[]
+  longTailItems?: string[]
+  loadAllBestRanks?: () => Promise<RankRow[]>
+}
+
+/**
+ * pages[i] belongs to items[i] ("repo:<id>" or "tool:<id>").
+ * Long-tail pages that have a stored best rank are also included so their badge rank, OG card, and
+ * outbound click tracking persist after they leave the top 10,000.
+ */
+export async function buildCards(
+  outDir: string,
+  cacheDir: string,
+  pages: PageData[],
+  items: string[],
+  repos: Scored[],
+  current: RankRow[],
+  now: Date,
+  extra?: BuildCardsExtra,
+) {
   const labels = categoryLabels()
   let best = new Map<string, Best>()
   try {
-    best = bestPerItem(await pageBestRanks(cacheDir, items, current, now))
+    best = bestPerItem(await pageBestRanks(cacheDir, current, now, extra?.loadAllBestRanks))
   } catch (e) {
     // D1 limit or error: cards and badges still get written, with this run's ranks only.
     log('cards: stored best ranks unavailable', { error: String(e).slice(0, 200) })
@@ -201,11 +248,29 @@ export async function buildCards(outDir: string, cacheDir: string, pages: PageDa
   }
   const fresh: Record<string, Card> = listCards(repos, now, labels)
   pages.forEach((p, i) => (fresh[p.p] = itemCard(p, best.get(items[i]), labels, now)))
+  const rankedLongTail: PageData[] = []
+  if (extra?.longTailPages && extra?.longTailItems) {
+    const count = Math.min(extra.longTailPages.length, extra.longTailItems.length)
+    for (let i = 0; i < count; i++) {
+      const b = best.get(extra.longTailItems[i])
+      if (!b) continue
+      const p = extra.longTailPages[i]
+      if (!Object.hasOwn(fresh, p.p)) {
+        fresh[p.p] = itemCard(p, b, labels, now)
+        rankedLongTail.push(p)
+      }
+    }
+  }
   // The week's snapshot rides in the pipeline cache (data.yml); if it is lost, cards change once mid-week.
   const week = weekStart(now)
   const frozen = freezeWeek(fresh, readDayCache<Record<string, Card>>(cacheDir, CARD_WEEK_CACHE, week), week)
   writeDayCache(cacheDir, CARD_WEEK_CACHE, week, frozen.snapshot)
-  const cards = { ...frozen.cards, ...repoKeys(pages) }
+  const includedPages = rankedLongTail.length ? [...pages, ...rankedLongTail] : pages
+  const cards = { ...frozen.cards, ...repoKeys(includedPages) }
   writeCards(outDir, cards)
-  return { cards: Object.keys(cards).length, ranked: pages.filter((_, i) => best.has(items[i])).length }
+  return {
+    cards: Object.keys(cards).length,
+    ranked: pages.filter((_, i) => best.has(items[i])).length + rankedLongTail.length,
+    longTailRanked: rankedLongTail.length,
+  }
 }

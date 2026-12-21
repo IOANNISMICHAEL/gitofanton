@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CARD_SHARDS, bestPerItem, bestText, buildCards, chartPoints, repoKeys, freezeWeek, imageFields, itemCard, lastDays, restoreCards, shardOf, writeCards, type Card } from '../src/cards.ts'
+import { CARD_SHARDS, bestPerItem, bestText, buildCards, chartPoints, repoKeys, freezeWeek, imageFields, itemCard, lastDays, pageBestRanks, restoreCards, shardOf, writeCards, type Card } from '../src/cards.ts'
 import { COUNTS_DAY_LIMIT, COUNTS_ROW_LIMIT, countsSql, dumpCounts, weekStart } from '../src/counts-dump.ts'
 import { gunzipJson } from '../src/util.ts'
 import type { PageData } from '../src/items.ts'
@@ -64,15 +64,21 @@ test('counts dump: once a week, the previous Monday-to-Monday, into KV only', as
   assert.equal(weekStart(new Date('2026-12-14T00:00:00Z')), '2026-12-14')
   const puts: [string, Buffer][] = []
   const sqls: string[] = []
-  const run = async (sql: string) => (sqls.push(sql), [{ day: '2026-12-08', event: 'badge', path: 'repo/a/b', detail: 'light', n: 3 }])
+  const run = async (sql: string) => {
+    sqls.push(sql)
+    return sql.includes("blob1 != 'og'")
+      ? [{ day: '2026-12-08', event: 'badge', path: 'repo/a/b', detail: 'light', n: 3 }]
+      : [{ day: '2026-12-08', event: 'og', path: 'repo/a/b', detail: '', n: 2 }]
+  }
   const put = async (k: string, v: Buffer) => void puts.push([k, v])
   assert.equal(await dumpCounts(NOW, undefined, run, put), '2026-12-07')
   assert.equal(puts[0][0], 'counts:2026-12-07')
-  // One query per day, Monday to Sunday.
-  assert.equal(sqls.length, 7)
-  assert.match(sqls[0], /toDateTime\('2026-12-07 00:00:00'\).*toDateTime\('2026-12-08 00:00:00'\)/s)
-  assert.match(sqls[6], /toDateTime\('2026-12-13 00:00:00'\).*toDateTime\('2026-12-14 00:00:00'\)/s)
-  assert.equal(gunzipJson<{ rows: unknown[] }>(puts[0][1]).rows.length, 7)
+  // Two queries per day (core non-og then og), Monday to Sunday.
+  assert.equal(sqls.length, 14)
+  assert.match(sqls[0], /toDateTime\('2026-12-07 00:00:00'\).*toDateTime\('2026-12-08 00:00:00'\).*blob1 != 'og'/s)
+  assert.match(sqls[1], /toDateTime\('2026-12-07 00:00:00'\).*toDateTime\('2026-12-08 00:00:00'\).*blob1 = 'og'/s)
+  assert.match(sqls[12], /toDateTime\('2026-12-13 00:00:00'\).*toDateTime\('2026-12-14 00:00:00'\).*blob1 != 'og'/s)
+  assert.equal(gunzipJson<{ rows: unknown[] }>(puts[0][1]).rows.length, 14)
   assert.equal(await dumpCounts(NOW, '2026-12-07', run, put), '2026-12-07')
   assert.equal(puts.length, 1)
   assert.throws(() => countsSql("2026-12-07'; DROP", '2026-12-14'))
@@ -175,4 +181,53 @@ test('counts dump: a capped day keeps its top rows and the other days; the week 
 test('repoKeys: one lower-case gh/<owner>/<name> key per repo behind a page, none for tools without a repo', () => {
   const keys = repoKeys([page({ repo: 'Vercel/Next.js' }), page({ p: 'mcp/x', k: 'mcp', repo: 'Acme/Tool' }), page({ p: 'agent/y', k: 'agent', repo: null })])
   assert.deepEqual(Object.keys(keys).sort(), ['gh/acme/tool', 'gh/vercel/next.js'])
+})
+
+function readAllCards(dir: string): Record<string, Card> {
+  const out: Record<string, Card> = {}
+  for (const f of readdirSync(join(dir, 'data', 'cards'))) {
+    Object.assign(out, JSON.parse(readFileSync(join(dir, 'data', 'cards', f), 'utf8')) as Record<string, Card>)
+  }
+  return out
+}
+
+test('stored best rank persists when current = [] and when an item drops into longTailPages', async () => {
+  const cache = mkdtempSync(join(tmpdir(), 'cards-persist-cache-'))
+  const out = mkdtempSync(join(tmpdir(), 'cards-persist-out-'))
+  let d1Calls = 0
+  const loadAll = async () => {
+    d1Calls++
+    return [
+      { item: 'repo:1', list: 'trending.week', category: 'all', rank: 3 },
+      { item: 'repo:2', list: 'rising', category: 'ai', rank: 2 },
+    ]
+  }
+  const topPage = page({ p: 'repo/o/top', n: 'o/top', repo: 'o/top' })
+  const rankedLongTail = page({ p: 'repo/o/graduated', n: 'o/graduated', repo: 'o/graduated' })
+  const unrankedLongTail = page({ p: 'repo/o/never-ranked', n: 'o/never-ranked', repo: 'o/never-ranked' })
+
+  const res = await buildCards(out, cache, [topPage], ['repo:1'], [], [], NOW, {
+    longTailPages: [rankedLongTail, unrankedLongTail],
+    longTailItems: ['repo:2', 'repo:3'],
+    loadAllBestRanks: loadAll,
+  })
+  assert.equal(d1Calls, 1)
+  assert.equal(res.ranked, 2)
+  assert.equal(res.longTailRanked, 1)
+
+  const cards = readAllCards(out)
+  // Top item keeps stored best rank even with current = [].
+  assert.equal(cards['repo/o/top'].b, '#3 trending this week')
+  // Ranked long-tail item keeps badge rank, OG card, and click-tracking gh/ key.
+  assert.equal(cards['repo/o/graduated'].b, '#2 rising in AI & agents')
+  assert.equal(cards['repo/o/graduated'].r, '#2 rising in AI & agents')
+  assert.deepEqual(cards['gh/o/graduated'], { k: 'GitHub', n: 'o/graduated' })
+  // Unranked long-tail item is NOT written to shards (keeps shard sizes bounded).
+  assert.equal(cards['repo/o/never-ranked'], undefined)
+  assert.equal(cards['gh/o/never-ranked'], undefined)
+
+  // Second call on the same UTC day reads from day cache (0 extra D1 reads) and merges a new better rank.
+  const merged = await pageBestRanks(cache, [{ item: 'repo:2', list: 'rising', category: 'ai', rank: 1 }], NOW, loadAll)
+  assert.equal(d1Calls, 1)
+  assert.equal(bestPerItem(merged).get('repo:2')?.rank, 1)
 })

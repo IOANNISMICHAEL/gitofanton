@@ -130,14 +130,26 @@ export async function handlePostMedia(
       })
     }
     return new Response(request.method === 'HEAD' ? null : cover, {
-      headers: { 'content-type': 'image/jpeg', 'cache-control': POST_JSON_CACHE, 'x-content-type-options': 'nosniff' },
+      status: 200,
+      headers: {
+        'content-type': 'image/jpeg',
+        'content-length': String(cover.byteLength),
+        'cache-control': POST_JSON_CACHE,
+        'x-content-type-options': 'nosniff',
+      },
     })
   }
   const sheetId = parsePostSheetPath(url.pathname)
   const sheet = sheetId && env.STATE ? await env.STATE.get(`postsheet:${sheetId}`, 'arrayBuffer') : null
   if (sheet) {
     return new Response(request.method === 'HEAD' ? null : sheet, {
-      headers: { 'content-type': 'image/jpeg', 'cache-control': POST_JSON_CACHE, 'x-content-type-options': 'nosniff' },
+      status: 200,
+      headers: {
+        'content-type': 'image/jpeg',
+        'content-length': String(sheet.byteLength),
+        'cache-control': POST_JSON_CACHE,
+        'x-content-type-options': 'nosniff',
+      },
     })
   }
   const id = parsePostMediaPath(url.pathname)

@@ -165,7 +165,7 @@ export default {
       try {
         const path = parseCardPath(url.pathname, '/og/', '.png', CARD_KINDS)
         if (!path) return await fallback(env, url.origin)
-        return await ogImage(env, url.origin, path, ctx, caches.default)
+        return await ogImage(env, url.origin, path, ctx, caches.default, request.headers.get('user-agent'))
       } catch {
         return redirectFallback(url.origin)
       }

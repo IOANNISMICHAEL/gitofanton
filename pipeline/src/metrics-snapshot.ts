@@ -2,9 +2,10 @@
 // ("snapshot:<label>"). Nothing goes to web/public, the repo or the public Actions log (it prints the key
 // and which sources worked, never the numbers).
 //
-// Sources: D1 (signups), Analytics Engine (badge loads, distinct badged items, preview loads, outbound clicks, MCP calls)
-// and Cloudflare zone analytics (requests, page views, visitors, top referrers). Zone analytics may be
-// unavailable to the token or the plan: that source is then stored as { error } and read by hand.
+// Sources: D1 (confirmed signups), Analytics Engine (badge loads, distinct badged items, preview loads,
+// outbound clicks, MCP calls), Cloudflare Web Analytics RUM (human visits, page loads, top referrers with
+// bot: 0), and Cloudflare zone analytics (raw edge requests/page views). Any unavailable source is stored
+// as { error } so one failure never loses the others.
 import { pathToFileURL } from 'node:url'
 import { d1, kvPut } from './cf.ts'
 import { EVENTS_DATASET } from './counts-dump.ts'
@@ -57,10 +58,21 @@ export type Runner = {
 
 export async function collectSignups(run: Runner, from: string, to: string) {
   const [r] = await run.d1(
-    'SELECT SUM(created_at >= ?1 AND created_at < ?2) AS period, COUNT(*) AS total FROM subscribers WHERE created_at < ?2',
+    `SELECT
+      SUM(CASE WHEN status = 'confirmed' AND COALESCE(confirmed_at, created_at) >= ?1 AND COALESCE(confirmed_at, created_at) < ?2 THEN 1 ELSE 0 END) AS period,
+      SUM(CASE WHEN status = 'confirmed' AND COALESCE(confirmed_at, created_at) < ?2 THEN 1 ELSE 0 END) AS total,
+      SUM(CASE WHEN status = 'pending' AND created_at < ?2 THEN 1 ELSE 0 END) AS pending,
+      SUM(CASE WHEN status = 'unsubscribed' AND created_at < ?2 THEN 1 ELSE 0 END) AS unsubscribed
+    FROM subscribers
+    WHERE created_at < ?2`,
     [`${from}T00:00:00.000Z`, `${to}T00:00:00.000Z`],
   )
-  return { period: Number(r?.period ?? 0), totalAtEnd: Number(r?.total ?? 0) }
+  return {
+    period: Number(r?.period ?? 0),
+    totalAtEnd: Number(r?.total ?? 0),
+    pending: Number(r?.pending ?? 0),
+    unsubscribed: Number(r?.unsubscribed ?? 0),
+  }
 }
 
 /** Cap on distinct badged items counted (one row each). */
@@ -88,13 +100,34 @@ const DAILY_Q = `query($zone: string!, $from: Date!, $to: Date!) { viewer { zone
   httpRequests1dGroups(limit: 62, filter: { date_geq: $from, date_lt: $to }) { dimensions { date } sum { requests pageViews } uniq { uniques } }
 } } }`
 
-const REFERRERS_Q = `query($zone: string!, $from: Time!, $to: Time!) { viewer { zones(filter: { zoneTag: $zone }) {
-  httpRequestsAdaptiveGroups(limit: 15, filter: { datetime_geq: $from, datetime_lt: $to, requestSource: "eyeball" }, orderBy: [count_DESC]) { count dimensions { clientRefererHost } }
+const rumTrafficQuery = (bySiteTag: boolean) =>
+  bySiteTag
+    ? `query($account: string!, $from: Time!, $to: Time!, $siteTag: string!) { viewer { accounts(filter: { accountTag: $account }) {
+  totals: rumPageloadEventsAdaptiveGroups(limit: 1, filter: { datetime_geq: $from, datetime_lt: $to, bot: 0, siteTag: $siteTag }) { count sum { visits } }
+  byDay: rumPageloadEventsAdaptiveGroups(limit: 62, filter: { datetime_geq: $from, datetime_lt: $to, bot: 0, siteTag: $siteTag }) { dimensions { date } }
+} } }`
+    : `query($account: string!, $from: Time!, $to: Time!, $host: string!) { viewer { accounts(filter: { accountTag: $account }) {
+  totals: rumPageloadEventsAdaptiveGroups(limit: 1, filter: { datetime_geq: $from, datetime_lt: $to, bot: 0, requestHost: $host }) { count sum { visits } }
+  byDay: rumPageloadEventsAdaptiveGroups(limit: 62, filter: { datetime_geq: $from, datetime_lt: $to, bot: 0, requestHost: $host }) { dimensions { date } }
+} } }`
+
+const rumReferrersQuery = (bySiteTag: boolean) =>
+  bySiteTag
+    ? `query($account: string!, $from: Time!, $to: Time!, $siteTag: string!) { viewer { accounts(filter: { accountTag: $account }) {
+  rumPageloadEventsAdaptiveGroups(limit: 15, filter: { datetime_geq: $from, datetime_lt: $to, bot: 0, siteTag: $siteTag }, orderBy: [sum_visits_DESC]) { count sum { visits } dimensions { refererHost } }
+} } }`
+    : `query($account: string!, $from: Time!, $to: Time!, $host: string!) { viewer { accounts(filter: { accountTag: $account }) {
+  rumPageloadEventsAdaptiveGroups(limit: 15, filter: { datetime_geq: $from, datetime_lt: $to, bot: 0, requestHost: $host }, orderBy: [sum_visits_DESC]) { count sum { visits } dimensions { refererHost } }
 } } }`
 
 function zoneData(body: Row, field: string): Row[] {
   const zones = (body.viewer as { zones?: Row[] } | undefined)?.zones
-  return ((zones?.[0]?.[field] as Row[] | undefined) ?? [])
+  return (zones?.[0]?.[field] as Row[] | undefined) ?? []
+}
+
+function accountData(body: Row, field: string): Row[] {
+  const accounts = (body.viewer as { accounts?: Row[] } | undefined)?.accounts
+  return (accounts?.[0]?.[field] as Row[] | undefined) ?? []
 }
 
 export async function collectTraffic(run: Runner, zone: string, from: string, to: string) {
@@ -111,11 +144,37 @@ export async function collectTraffic(run: Runner, zone: string, from: string, to
   return { days: days.length, requests, pageViews, dailyUniquesSum }
 }
 
-export async function collectReferrers(run: Runner, zone: string, from: string, to: string) {
-  const rows = zoneData(await run.graphql(REFERRERS_Q, { zone, from: `${from}T00:00:00Z`, to: `${to}T00:00:00Z` }), 'httpRequestsAdaptiveGroups')
+/** Human visits and page loads from Cloudflare Web Analytics RUM (bot: 0). */
+export async function collectRum(run: Runner, account: string, from: string, to: string, siteTag?: string | null) {
+  const bySiteTag = Boolean(siteTag)
+  const vars = bySiteTag
+    ? { account, from: `${from}T00:00:00Z`, to: `${to}T00:00:00Z`, siteTag }
+    : { account, from: `${from}T00:00:00Z`, to: `${to}T00:00:00Z`, host: SITE_HOST }
+  const data = await run.graphql(rumTrafficQuery(bySiteTag), vars)
+  const totals = accountData(data, 'totals')
+  const byDay = accountData(data, 'byDay')
+  const first = totals[0]
+  return {
+    days: byDay.length,
+    visits: Number((first?.sum as { visits?: number } | undefined)?.visits ?? 0),
+    pageLoads: Number(first?.count ?? 0),
+  }
+}
+
+/** Top external referrers from Cloudflare Web Analytics RUM (bot: 0). */
+export async function collectReferrers(run: Runner, account: string, from: string, to: string, siteTag?: string | null) {
+  const bySiteTag = Boolean(siteTag)
+  const vars = bySiteTag
+    ? { account, from: `${from}T00:00:00Z`, to: `${to}T00:00:00Z`, siteTag }
+    : { account, from: `${from}T00:00:00Z`, to: `${to}T00:00:00Z`, host: SITE_HOST }
+  const rows = accountData(await run.graphql(rumReferrersQuery(bySiteTag), vars), 'rumPageloadEventsAdaptiveGroups')
   return rows
-    .map((r) => ({ host: String((r.dimensions as Row).clientRefererHost ?? ''), n: Number(r.count) }))
-    .filter((r) => r.host && r.host !== SITE_HOST && r.host !== `www.${SITE_HOST}`)
+    .map((r) => ({
+      host: String((r.dimensions as Row | undefined)?.refererHost ?? ''),
+      visits: Number((r.sum as { visits?: number } | undefined)?.visits ?? 0),
+      pageLoads: Number(r.count ?? 0),
+    }))
+    .filter((r) => r.host && r.host !== SITE_HOST && r.host !== `www.${SITE_HOST}` && r.visits > 0)
     .slice(0, 10)
 }
 
@@ -130,14 +189,21 @@ async function attempt<T>(name: string, fn: () => Promise<T>): Promise<T | { err
   }
 }
 
-export async function buildSnapshot(now: Date, p: { from: string; to: string }, run: Runner, zone: string | null) {
+export type SnapshotScope = {
+  account: string | null
+  zone: string | null
+  siteTag?: string | null
+}
+
+export async function buildSnapshot(now: Date, p: { from: string; to: string }, run: Runner, scope: SnapshotScope) {
   return {
     from: p.from,
     to: p.to,
     generatedAt: now.toISOString(),
     events: await attempt('events', () => collectEvents(run, p.from, p.to)),
-    traffic: zone ? await attempt('traffic', () => collectTraffic(run, zone, p.from, p.to)) : { error: 'no zone id' },
-    referrers: zone ? await attempt('referrers', () => collectReferrers(run, zone, p.from, p.to)) : { error: 'no zone id' },
+    rum: scope.account ? await attempt('rum', () => collectRum(run, scope.account!, p.from, p.to, scope.siteTag)) : { error: 'no account id' },
+    referrers: scope.account ? await attempt('referrers', () => collectReferrers(run, scope.account!, p.from, p.to, scope.siteTag)) : { error: 'no account id' },
+    traffic: scope.zone ? await attempt('traffic', () => collectTraffic(run, scope.zone!, p.from, p.to)) : { error: 'no zone id' },
     signups: await attempt('signups', () => collectSignups(run, p.from, p.to)),
   }
 }
@@ -180,11 +246,22 @@ async function zoneId(): Promise<string | null> {
 
 export async function runSnapshot(now = new Date()) {
   const p = period(now, process.env.SNAPSHOT_FROM || undefined, process.env.SNAPSHOT_TO || undefined)
-  const snap = await buildSnapshot(now, p, liveRunner, await zoneId())
+  const snap = await buildSnapshot(now, p, liveRunner, {
+    account: process.env.CLOUDFLARE_ACCOUNT_ID || null,
+    zone: await zoneId(),
+    siteTag: process.env.CLOUDFLARE_RUM_SITE_TAG || null,
+  })
   const key = `snapshot:${p.label}`
   await kvPut(key, Buffer.from(JSON.stringify(snap)))
   const ok = (v: unknown) => (v && typeof v === 'object' && 'error' in v ? 'unavailable' : 'ok')
-  log('snapshot stored', { key, events: ok(snap.events), traffic: ok(snap.traffic), referrers: ok(snap.referrers), signups: ok(snap.signups) })
+  log('snapshot stored', {
+    key,
+    events: ok(snap.events),
+    rum: ok(snap.rum),
+    referrers: ok(snap.referrers),
+    traffic: ok(snap.traffic),
+    signups: ok(snap.signups),
+  })
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

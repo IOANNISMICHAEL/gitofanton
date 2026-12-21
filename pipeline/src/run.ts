@@ -305,7 +305,14 @@ async function main() {
 
   // 8d. Preview-card and badge data (Phase 1): item pages plus category and trending cards.
   // Non-fatal: on failure the last good run's shards are kept (none yet: /og.png and "Tracked" badges).
-  const cards = await optionalStep('cards', () => buildCards(OUT_DIR, CACHE_DIR, pageData, pages.picked.map((x) => changeKey(x.c)), scored, best?.current ?? [], now), null)
+  const cards = await optionalStep(
+    'cards',
+    () => buildCards(OUT_DIR, CACHE_DIR, pageData, pages.picked.map((x) => changeKey(x.c)), scored, best?.current ?? [], now, {
+      longTailPages,
+      longTailItems: pages.longTail.map((x) => changeKey(x.c)),
+    }),
+    null,
+  )
   if (!cards) restoreCards(OUT_DIR, join(CACHE_DIR, 'last-good-data'))
 
   // 8e. Weekly private dump of the share counts (Analytics Engine -> KV). Non-fatal: retried next run.
