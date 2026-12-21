@@ -6,8 +6,12 @@ name: posts
 # both writes succeed). A Multica autopilot reads the public draft for owner approval.
 on:
   schedule:
-    # Daily at 07:17 UTC (off the hour so GitHub does not drop it; after morning data runs).
-    - cron: '17 7 * * *'
+    # Several tries before Multica's 09:00 UTC slot: GitHub can start scheduled runs hours late
+    # (2026-12-21: 07:17 ran at 16:56). The first one to run publishes; later ones see the draft and skip.
+    - cron: '37 0 * * *'
+    - cron: '17 2 * * *'
+    - cron: '17 4 * * *'
+    - cron: '17 6 * * *'
   workflow_dispatch:
     inputs:
       date:
