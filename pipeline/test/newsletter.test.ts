@@ -355,33 +355,39 @@ test('listResendContacts paginates with after cursor and never leaks secrets or 
   )
 })
 
-test('syncSubscribers counts old no-token pending rows, purges >30d expired pending, syncs Resend unsubs to D1, and retries resend_synced=0', async () => {
+test('syncSubscribers counts old no-token pending rows, purges >30d never-confirmed expired pending, syncs Resend unsubs to D1, and retries resend_synced=0', async () => {
   type Row = {
     email: string
     created_at: string
     status: string
     confirm_token: string | null
     token_expires: string | null
+    confirmed_at: string | null
+    confirm_sends: number
     resend_synced: number
   }
   const now = new Date('2026-12-26T08:00:00.000Z')
   const rows: Row[] = [
     // Legacy pending, no token, 40d old -> counted AND purged (>30d)
-    { email: 'legacy-old@example.com', created_at: '2026-11-10T00:00:00.000Z', status: 'pending', confirm_token: null, token_expires: null, resend_synced: 0 },
+    { email: 'legacy-old@example.com', created_at: '2026-11-10T00:00:00.000Z', status: 'pending', confirm_token: null, token_expires: null, confirmed_at: null, confirm_sends: 0, resend_synced: 0 },
     // Legacy pending, no token, 10d old -> counted, NOT purged (<=30d), no backfill email
-    { email: 'legacy-recent@example.com', created_at: '2026-12-16T00:00:00.000Z', status: 'pending', confirm_token: null, token_expires: null, resend_synced: 0 },
+    { email: 'legacy-recent@example.com', created_at: '2026-12-16T00:00:00.000Z', status: 'pending', confirm_token: null, token_expires: null, confirmed_at: null, confirm_sends: 0, resend_synced: 0 },
     // Pending >30d old with EXPIRED token -> purged
-    { email: 'expired-old@example.com', created_at: '2026-11-10T00:00:00.000Z', status: 'pending', confirm_token: 'h1', token_expires: '2026-12-01T00:00:00.000Z', resend_synced: 0 },
+    { email: 'expired-old@example.com', created_at: '2026-11-10T00:00:00.000Z', status: 'pending', confirm_token: 'h1', token_expires: '2026-12-01T00:00:00.000Z', confirmed_at: null, confirm_sends: 1, resend_synced: 0 },
+    // Previously confirmed (unsubscribed, then re-signed up so status='pending' again) >30d old with EXPIRED token -> MUST be kept and returned to 'unsubscribed' with confirm_sends=0 and no token
+    { email: 'prev-confirmed@example.com', created_at: '2026-11-10T00:00:00.000Z', status: 'pending', confirm_token: 'h1b', token_expires: '2026-12-01T00:00:00.000Z', confirmed_at: '2026-11-11T00:00:00.000Z', confirm_sends: 3, resend_synced: 0 },
+    // Already unsubscribed row at the send cap (confirm_sends=3) -> MUST stay unsubscribed with confirm_sends=0
+    { email: 'unsub-capped@example.com', created_at: '2026-11-05T00:00:00.000Z', status: 'unsubscribed', confirm_token: 'h1c', token_expires: null, confirmed_at: '2026-11-06T00:00:00.000Z', confirm_sends: 3, resend_synced: 0 },
     // Pending >30d old with ACTIVE token -> kept (don't kill active confirm link)
-    { email: 'active-old@example.com', created_at: '2026-11-10T00:00:00.000Z', status: 'pending', confirm_token: 'h2', token_expires: '2026-12-27T00:00:00.000Z', resend_synced: 0 },
-    // Confirmed & synced, unsubscribed in Resend -> MUST flip to 'unsubscribed'
-    { email: 'unsub@example.com', created_at: '2026-11-01T00:00:00.000Z', status: 'confirmed', confirm_token: 'h3', token_expires: null, resend_synced: 1 },
+    { email: 'active-old@example.com', created_at: '2026-11-10T00:00:00.000Z', status: 'pending', confirm_token: 'h2', token_expires: '2026-12-27T00:00:00.000Z', confirmed_at: null, confirm_sends: 1, resend_synced: 0 },
+    // Confirmed & synced, unsubscribed in Resend -> MUST flip to 'unsubscribed' with confirm_sends=0
+    { email: 'unsub@example.com', created_at: '2026-11-01T00:00:00.000Z', status: 'confirmed', confirm_token: 'h3', token_expires: null, confirmed_at: '2026-11-01T01:00:00.000Z', confirm_sends: 2, resend_synced: 1 },
     // Confirmed resubscriber with resend_synced=0 (even though Resend still says unsubscribed) -> MUST NOT revert; MUST retry PATCH unsubscribed:false
-    { email: 'resub@example.com', created_at: '2026-11-01T00:00:00.000Z', status: 'confirmed', confirm_token: 'h4', token_expires: null, resend_synced: 0 },
+    { email: 'resub@example.com', created_at: '2026-11-01T00:00:00.000Z', status: 'confirmed', confirm_token: 'h4', token_expires: null, confirmed_at: '2026-11-01T01:00:00.000Z', confirm_sends: 0, resend_synced: 0 },
     // Confirmed with resend_synced=0 -> retry succeeds
-    { email: 'retry-ok@example.com', created_at: '2026-12-20T00:00:00.000Z', status: 'confirmed', confirm_token: 'h5', token_expires: null, resend_synced: 0 },
+    { email: 'retry-ok@example.com', created_at: '2026-12-20T00:00:00.000Z', status: 'confirmed', confirm_token: 'h5', token_expires: null, confirmed_at: '2026-12-20T01:00:00.000Z', confirm_sends: 0, resend_synced: 0 },
     // Confirmed with resend_synced=0 -> retry fails (stays 0)
-    { email: 'retry-fail@example.com', created_at: '2026-12-20T00:00:00.000Z', status: 'confirmed', confirm_token: 'h6', token_expires: null, resend_synced: 0 },
+    { email: 'retry-fail@example.com', created_at: '2026-12-20T00:00:00.000Z', status: 'confirmed', confirm_token: 'h6', token_expires: null, confirmed_at: '2026-12-20T01:00:00.000Z', confirm_sends: 0, resend_synced: 0 },
   ]
 
   const d1Fn: SyncD1Fn = async <T>(sql: string, params: unknown[] = []) => {
@@ -389,19 +395,57 @@ test('syncSubscribers counts old no-token pending rows, purges >30d expired pend
       const count = rows.filter((r) => r.status === 'pending' && r.confirm_token === null).length
       return { results: [{ count } as unknown as T], meta: {} }
     }
-    if (sql.startsWith('SELECT COUNT(*) AS count FROM subscribers WHERE status = \'pending\' AND created_at <')) {
+    if (sql.startsWith("SELECT COUNT(*) AS count FROM subscribers WHERE status = 'pending'")) {
       const [cutoff, nowIso] = params as [string, string]
+      const onlyNeverConfirmed = sql.includes('confirmed_at IS NULL')
       const count = rows.filter(
-        (r) => r.status === 'pending' && r.created_at < cutoff && (r.token_expires === null || r.token_expires < nowIso),
+        (r) =>
+          r.status === 'pending' &&
+          (!onlyNeverConfirmed || r.confirmed_at === null) &&
+          r.created_at < cutoff &&
+          (r.token_expires === null || r.token_expires < nowIso),
       ).length
       return { results: [{ count } as unknown as T], meta: {} }
     }
     if (sql.startsWith("DELETE FROM subscribers WHERE status = 'pending'")) {
       const [cutoff, nowIso] = params as [string, string]
+      const onlyNeverConfirmed = sql.includes('confirmed_at IS NULL')
       for (let i = rows.length - 1; i >= 0; i--) {
         const r = rows[i]
-        if (r.status === 'pending' && r.created_at < cutoff && (r.token_expires === null || r.token_expires < nowIso)) {
+        if (
+          r.status === 'pending' &&
+          (!onlyNeverConfirmed || r.confirmed_at === null) &&
+          r.created_at < cutoff &&
+          (r.token_expires === null || r.token_expires < nowIso)
+        ) {
           rows.splice(i, 1)
+        }
+      }
+      return { results: [], meta: {} }
+    }
+    if (sql.startsWith("UPDATE subscribers SET status = 'unsubscribed'") && sql.includes('confirmed_at IS NOT NULL')) {
+      const [cutoff, nowIso] = params as [string, string]
+      for (const r of rows) {
+        if (
+          r.status === 'pending' &&
+          r.confirmed_at !== null &&
+          r.created_at < cutoff &&
+          (r.token_expires === null || r.token_expires < nowIso)
+        ) {
+          r.status = 'unsubscribed'
+          r.confirm_token = null
+          r.token_expires = null
+          r.confirm_sends = 0
+          r.resend_synced = 0
+        }
+      }
+      return { results: [], meta: {} }
+    }
+    if (sql.startsWith('UPDATE subscribers SET confirm_sends = 0') && sql.includes("status = 'unsubscribed'")) {
+      const [cap] = params as [number]
+      for (const r of rows) {
+        if (r.status === 'unsubscribed' && r.confirm_sends >= cap) {
+          r.confirm_sends = 0
         }
       }
       return { results: [], meta: {} }
@@ -420,6 +464,7 @@ test('syncSubscribers counts old no-token pending rows, purges >30d expired pend
         if (set.has(r.email) && r.status === 'confirmed' && r.resend_synced === 1) {
           r.status = 'unsubscribed'
           r.token_expires = null
+          r.confirm_sends = 0
           r.resend_synced = 0
         }
       }
@@ -491,12 +536,25 @@ test('syncSubscribers counts old no-token pending rows, purges >30d expired pend
   const byEmail = new Map(rows.map((r) => [r.email, r]))
   assert.equal(byEmail.has('legacy-old@example.com'), false)
   assert.equal(byEmail.has('expired-old@example.com'), false)
+  assert.equal(byEmail.has('prev-confirmed@example.com'), true, 'previously confirmed row must not be purged')
+  assert.equal(byEmail.get('prev-confirmed@example.com')!.status, 'unsubscribed')
+  assert.equal(byEmail.get('prev-confirmed@example.com')!.confirm_token, null)
+  assert.equal(byEmail.get('prev-confirmed@example.com')!.token_expires, null)
+  assert.equal(byEmail.get('prev-confirmed@example.com')!.confirm_sends, 0)
+  assert.equal(byEmail.get('prev-confirmed@example.com')!.resend_synced, 0)
+  assert.equal(byEmail.get('unsub-capped@example.com')!.status, 'unsubscribed')
+  assert.equal(byEmail.get('unsub-capped@example.com')!.confirm_sends, 0)
   assert.equal(byEmail.has('legacy-recent@example.com'), true)
   assert.equal(byEmail.has('active-old@example.com'), true)
   assert.equal(byEmail.get('unsub@example.com')!.status, 'unsubscribed')
+  assert.equal(byEmail.get('unsub@example.com')!.confirm_sends, 0)
   assert.equal(byEmail.get('resub@example.com')!.status, 'confirmed')
   assert.equal(byEmail.get('resub@example.com')!.resend_synced, 1)
   assert.equal(byEmail.get('retry-ok@example.com')!.resend_synced, 1)
   assert.equal(byEmail.get('retry-fail@example.com')!.resend_synced, 0)
   assert.ok(resendCalls.includes('PATCH https://api.resend.com/contacts/resub%40example.com'))
+  // Only confirmed addresses are synced to Resend for the weekly email.
+  for (const nonConfirmed of ['prev-confirmed', 'unsub-capped', 'unsub', 'legacy-recent', 'active-old']) {
+    assert.ok(!resendCalls.some((c) => c.includes(nonConfirmed)), `non-confirmed row ${nonConfirmed} must not be synced`)
+  }
 })

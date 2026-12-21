@@ -17,7 +17,7 @@
   "routes": [
     { "pattern": "gitofanton.com", "custom_domain": true }
   ],
-  "observability": { "enabled": true },
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
   "d1_databases": [
     { "binding": "DB", "database_name": "git-of-anton", "database_id": "30e7cbc9-98e7-49e4-a699-d9c957593600", "migrations_dir": "migrations" }
   ],

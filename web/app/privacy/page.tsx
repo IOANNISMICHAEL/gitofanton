@@ -36,7 +36,8 @@ export default function PrivacyPage() {
         <p>
           Confirmed addresses are kept until you unsubscribe. Every weekly email includes a one-click unsubscribe
           link; unsubscribing marks your address as unsubscribed in Resend and in D1 so you receive no further
-          emails. Unconfirmed addresses are deleted after 30 days.
+          emails. Unsubscribed addresses are kept (including if you start signing up again without confirming) so
+          we honor your unsubscribe; addresses that have never been confirmed are deleted after 30 days.
         </p>
         <p>
           You have the right to request access to, correction of, or deletion of your email address at any time by
@@ -46,7 +47,17 @@ export default function PrivacyPage() {
           </a>
           . You also have the right to lodge a complaint with a supervisory authority.
         </p>
-        <p>The signup form uses Cloudflare Turnstile to block bots. It loads only when you click into the form.</p>
+        <p>
+          The signup form loads Cloudflare Turnstile when you click into it to help block automated abuse. Signup
+          still works without it, under stricter daily limits (up to 3 unverified and 8 total per network, and 20
+          unverified within 80 total per day across the site).
+        </p>
+        <p>
+          To enforce daily signup limits, we store a scrambled code of your network (your IP address, or IPv6 /64
+          prefix) and a scrambled code of your email inbox. Both use a random daily salt. We do not store or log
+          raw IP addresses. Each day&apos;s salt and scrambled codes are removed on the first signup of a later UTC
+          day. Database backups can keep deleted data for up to 30 more days.
+        </p>
         <h2 className="text-lg font-medium text-foreground">Visits</h2>
         <p>
           We count badge loads, preview-image loads, clicks out to GitHub and pages served. These counts store no

@@ -30,6 +30,7 @@ export const NEWSLETTER_TAGLINE = 'The open-source tools actually taking off, wi
 export const RESEND_UNSUBSCRIBE_PLACEHOLDER = '{{{RESEND_UNSUBSCRIBE_URL}}}'
 export const PENDING_RETENTION_DAYS = 30
 const PENDING_RETENTION_MS = PENDING_RETENTION_DAYS * 24 * 60 * 60 * 1000
+const MAX_CONFIRM_SENDS = 3
 const SYNC_RETRY_LIMIT = 500
 const MAX_CONTACT_PAGES = 1000
 
@@ -689,7 +690,9 @@ export async function addResendContact(
 /**
  * Pre-send subscriber maintenance:
  *   1. Count legacy pending rows with no confirm token (skipped — no backfill emails, count logged only).
- *   2. Delete pending rows older than 30 days (with no active confirmation token).
+ *   2. Delete never-confirmed pending rows older than 30 days (with no active confirmation token),
+ *      return old expired pending rows with confirmed_at set to 'unsubscribed' (confirm_sends=0, no token),
+ *      and reset confirm_sends=0 for unsubscribed rows already at the cap.
  *   3. Sync Resend contacts marked unsubscribed -> D1 status='unsubscribed' (only synced confirmed rows,
  *      so a freshly confirmed resubscriber with resend_synced=0 is retried rather than reverted).
  *   4. Retry confirmed rows with resend_synced=0 -> Resend segment and mark resend_synced=1.
@@ -709,27 +712,38 @@ export async function syncSubscribers(opts: SyncSubscribersOptions): Promise<Syn
   )
   const oldPendingNoToken = Number(noTokenRes.results?.[0]?.count ?? 0)
 
-  // 2. Delete pending rows older than 30 days whose confirmation token is absent or expired.
+  // 2. Delete never-confirmed pending rows older than 30 days whose confirmation token is absent or expired.
   const nowIso = now.toISOString()
   const retentionCutoff = new Date(now.getTime() - PENDING_RETENTION_MS).toISOString()
   const expiredRes = await runD1<{ count: number }>(
-    "SELECT COUNT(*) AS count FROM subscribers WHERE status = 'pending' AND created_at < ?1 AND (token_expires IS NULL OR token_expires < ?2)",
+    "SELECT COUNT(*) AS count FROM subscribers WHERE status = 'pending' AND confirmed_at IS NULL AND created_at < ?1 AND (token_expires IS NULL OR token_expires < ?2)",
     [retentionCutoff, nowIso],
   )
   const purgedPending = Number(expiredRes.results?.[0]?.count ?? 0)
   if (purgedPending > 0) {
     await runD1(
-      "DELETE FROM subscribers WHERE status = 'pending' AND created_at < ?1 AND (token_expires IS NULL OR token_expires < ?2)",
+      "DELETE FROM subscribers WHERE status = 'pending' AND confirmed_at IS NULL AND created_at < ?1 AND (token_expires IS NULL OR token_expires < ?2)",
       [retentionCutoff, nowIso],
     )
   }
+
+  // 2b. Return old expired pending rows that were previously confirmed back to 'unsubscribed' with no token and reset count.
+  await runD1(
+    "UPDATE subscribers SET status = 'unsubscribed', confirm_token = NULL, token_expires = NULL, confirm_sends = 0, resend_synced = 0 WHERE status = 'pending' AND confirmed_at IS NOT NULL AND created_at < ?1 AND (token_expires IS NULL OR token_expires < ?2)",
+    [retentionCutoff, nowIso],
+  )
+  // 2c. Reset confirm_sends for unsubscribed rows already at the cap so they can resubscribe later.
+  await runD1(
+    "UPDATE subscribers SET confirm_sends = 0 WHERE status = 'unsubscribed' AND confirm_sends >= ?1",
+    [MAX_CONFIRM_SENDS],
+  )
 
   // 3. Sync Resend unsubscribed contacts -> D1 status='unsubscribed'.
   const contacts = await listResendContacts(apiKey, fetcher)
   const unsubscribedEmails = [...new Set(contacts.filter((c) => c.unsubscribed).map((c) => c.email))]
   if (unsubscribedEmails.length > 0) {
     await runD1Bulk(
-      "UPDATE subscribers SET status = 'unsubscribed', token_expires = NULL, resend_synced = 0 WHERE email IN (SELECT value FROM json_each(?1)) AND status = 'confirmed' AND resend_synced = 1",
+      "UPDATE subscribers SET status = 'unsubscribed', token_expires = NULL, confirm_sends = 0, resend_synced = 0 WHERE email IN (SELECT value FROM json_each(?1)) AND status = 'confirmed' AND resend_synced = 1",
       unsubscribedEmails,
       500,
       2,
