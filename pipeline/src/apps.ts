@@ -10,9 +10,10 @@ import { DAY_MS, chunk, gunzipJson, gzipJson, log, utcDay } from './util.ts'
 export const PLATFORMS = ['android', 'ios', 'macos', 'windows', 'linux'] as const
 export type Platform = (typeof PLATFORMS)[number]
 
-export const APPS_BATCH_SIZE = 100
+// 25 per request: 100 repos with releases and icon lookups made GitHub time out with 502 (2026-12-21).
+export const APPS_BATCH_SIZE = 25
 export const APPS_MAX_CANDIDATES = 300
-export const APPS_MAX_GRAPHQL_COST = 8
+export const APPS_MAX_GRAPHQL_COST = 16
 export const APPS_RECHECK_DAYS = 1
 export const APPS_MAX_CACHE_DAYS = 7
 const APPS_CACHE_FILE = 'apps-cache.v1.json.gz'

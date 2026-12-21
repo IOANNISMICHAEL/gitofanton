@@ -17,10 +17,13 @@ export const COLLAPSE_MIN_BEFORE = 30
 
 type ListFile = { total: number; items: unknown[] }
 
+/** A list file: `{ total, items }`, or apps.json's `{ apps }` (counted the same way). */
 function readList(path: string): ListFile | null {
   try {
-    const j = JSON.parse(readFileSync(path, 'utf8')) as Partial<ListFile>
-    return typeof j.total === 'number' && Array.isArray(j.items) ? (j as ListFile) : null
+    const j = JSON.parse(readFileSync(path, 'utf8')) as Partial<ListFile> & { apps?: unknown }
+    if (typeof j.total === 'number' && Array.isArray(j.items)) return j as ListFile
+    if (Array.isArray(j.apps)) return { total: j.apps.length, items: j.apps }
+    return null
   } catch {
     return null
   }

@@ -36,3 +36,14 @@ test('keepGood: restores failed files, keeps good ones, ignores removed lists', 
   assert.equal(JSON.parse(readFileSync(join(fresh, 'meta.json'), 'utf8')).generatedAt, 'new')
   assert.match(notice(restored, 'https://x/run'), /lists\/trending\/today.*all: empty \(was 1600\)/)
 })
+
+test('keepGood: an apps.json that came out empty keeps the last good apps', () => {
+  const good = mkdtempSync(join(tmpdir(), 'good-'))
+  const fresh = mkdtempSync(join(tmpdir(), 'new-'))
+  put(good, 'apps.json', { generatedAt: 'old', apps: [{ repo: 'a/b' }, { repo: 'c/d' }] })
+  put(fresh, 'apps.json', { generatedAt: 'new', apps: [] })
+  const restored = keepGood(fresh, good)
+  assert.deepEqual(restored, [{ file: 'apps.json', why: 'empty (was 2)' }])
+  assert.equal(JSON.parse(readFileSync(join(fresh, 'apps.json'), 'utf8')).apps.length, 2)
+})
+
