@@ -40,6 +40,10 @@ function loadTurnstile(): Promise<void> {
   return scriptPromise;
 }
 
+/** How long a submit waits for the bot check: normally a second or two, longer when the visitor has a box to tick. */
+const CHECK_WAIT_MS = 20_000;
+const INTERACTIVE_WAIT_MS = 120_000;
+
 type State = "idle" | "sending" | "done" | "error";
 
 /** `footer`: heading + blurb block. `strip`: one slim line for the homepage and item pages. */
@@ -51,39 +55,72 @@ export function SubscribeForm({ variant = "footer" }: { variant?: "footer" | "st
   const box = useRef<HTMLDivElement>(null);
   const widget = useRef<string | null>(null);
   const token = useRef<string>("");
+  const checkError = useRef<string>("");
+  const interactive = useRef(false);
   const [state, setState] = useState<State>("idle");
   const [message, setMessage] = useState("");
 
   if (!siteKey) return null;
 
-  const start = async () => {
-    if (widget.current || !box.current) return;
+  /** Loads and renders the widget once. False when the script is blocked or cannot run. */
+  const start = async (): Promise<boolean> => {
+    if (widget.current) return true;
     try {
       await loadTurnstile();
-      if (!window.turnstile || widget.current) return;
+      if (widget.current) return true;
+      if (!window.turnstile || !box.current) return false;
       widget.current = window.turnstile.render(box.current, {
         sitekey: siteKey,
         action: "subscribe",
         appearance: "interaction-only",
-        callback: (t: string) => void (token.current = t),
+        callback: (t: string) => {
+          token.current = t;
+          checkError.current = "";
+          interactive.current = false;
+        },
         "expired-callback": () => void (token.current = ""),
+        // Turnstile retries by itself; the code is shown only if no token arrives in time.
+        "error-callback": (code: string) => void (checkError.current = String(code)),
+        "before-interactive-callback": () => void (interactive.current = true),
+        "after-interactive-callback": () => void (interactive.current = false),
       });
+      return true;
     } catch {
-      setState("error");
-      setMessage("The spam check could not load. Try again later.");
+      return false;
     }
+  };
+
+  const waitForToken = async (): Promise<string> => {
+    const began = Date.now();
+    let prompted = false;
+    while (!token.current && Date.now() - began < (prompted ? INTERACTIVE_WAIT_MS : CHECK_WAIT_MS)) {
+      if (interactive.current && !prompted) {
+        prompted = true;
+        setMessage("Tick the box above to finish signing up.");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    return token.current;
   };
 
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const email = new FormData(e.currentTarget).get("email");
-    await start();
-    if (!token.current) {
+    setState("sending");
+    setMessage("Signing you up…");
+    if (!(await start())) {
       setState("error");
-      setMessage("Still checking you are not a bot. Try again in a moment.");
+      setMessage("The spam check could not load. Turn off any ad blocker for this site and try again.");
       return;
     }
-    setState("sending");
+    if (!(await waitForToken())) {
+      setState("error");
+      setMessage(`The spam check did not finish${checkError.current ? ` (code ${checkError.current})` : ""}. Try again, or use another browser.`);
+      checkError.current = "";
+      interactive.current = false;
+      if (widget.current) window.turnstile?.reset(widget.current);
+      return;
+    }
     try {
       const res = await fetch("/api/subscribe", {
         method: "POST",
@@ -176,9 +213,9 @@ export function SubscribeForm({ variant = "footer" }: { variant?: "footer" | "st
         </form>
         )
       )}
-      <div ref={box} className="mt-2" />
-      <p id={helpId} role={state === "error" ? "alert" : undefined} className={variant === "strip" ? "mt-2 text-center text-xs text-muted-foreground" : "mt-2 text-xs text-muted-foreground"}>
-        {state === "error" ? message : <>We store your email and the page you signed up on. <Link href="/privacy/" className="underline hover:text-foreground">Privacy</Link></>}
+      <div ref={box} className={variant === "strip" ? "mt-2 flex justify-center" : "mt-2"} />
+      <p id={helpId} role={state === "error" ? "alert" : state === "sending" ? "status" : undefined} className={variant === "strip" ? "mt-2 text-center text-xs text-muted-foreground" : "mt-2 text-xs text-muted-foreground"}>
+        {state === "error" || state === "sending" ? message : <>We store your email and the page you signed up on. <Link href="/privacy/" className="underline hover:text-foreground">Privacy</Link></>}
       </p>
     </div>
   );
