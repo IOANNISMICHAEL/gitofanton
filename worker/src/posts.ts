@@ -1,15 +1,19 @@
 // Public post draft and video endpoints (Phase 6 step 5):
 //   GET|HEAD /api/posts/<YYYY-MM-DD>      -> KV `post:<date>` JSON (cache 5 min)
 //   GET|HEAD /api/posts/latest            -> latest post JSON (via KV `post:latest` or `post:` listing)
-//   GET|HEAD /media/posts/<YYYY-MM-DD>.mp4 -> KV `postvideo:<date>` MP4 with HEAD + HTTP Range support
+//   GET|HEAD /api/posts/<date>-1 | -2      -> that day's first or second repo video (KV `post:<date>-<n>`)
+//   GET|HEAD /api/posts/<date>-picks       -> repos the day's videos may use (KV `post:<date>-picks`)
+//   GET|HEAD /media/posts/<date>[-1|-2].mp4 -> KV `postvideo:<id>` MP4 with HEAD + HTTP Range support
+//   GET|HEAD /media/posts/<date>-1|-2.jpg  -> KV `postsheet:<id>` contact sheet of the video
 // Strict path validation ensures no other KV keys (e.g. state, urls, featured, snapshots) are ever readable.
 
 export const POST_JSON_CACHE = 'public, max-age=300'
 export const POST_VIDEO_CACHE = 'public, max-age=3600'
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
-const POST_API_RE = /^\/api\/posts\/(\d{4}-\d{2}-\d{2})$/
-const POST_MEDIA_RE = /^\/media\/posts\/(\d{4}-\d{2}-\d{2})\.mp4$/
+const POST_API_RE = /^\/api\/posts\/((\d{4}-\d{2}-\d{2})(?:-(?:1|2|picks))?)$/
+const POST_MEDIA_RE = /^\/media\/posts\/((\d{4}-\d{2}-\d{2})(?:-[12])?)\.mp4$/
+const POST_SHEET_RE = /^\/media\/posts\/((\d{4}-\d{2}-\d{2})-[12])\.jpg$/
 const POST_KEY_RE = /^post:(\d{4}-\d{2}-\d{2})$/
 
 export function isValidPostDate(date: string): boolean {
@@ -23,13 +27,18 @@ export function parsePostApiPath(pathname: string): { kind: 'latest' } | { kind:
   if (pathname === '/api/posts/latest') return { kind: 'latest' }
   const m = pathname.match(POST_API_RE)
   if (!m) return null
-  return isValidPostDate(m[1]) ? { kind: 'date', date: m[1] } : null
+  return isValidPostDate(m[2]) ? { kind: 'date', date: m[1] } : null
 }
 
 export function parsePostMediaPath(pathname: string): string | null {
   const m = pathname.match(POST_MEDIA_RE)
   if (!m) return null
-  return isValidPostDate(m[1]) ? m[1] : null
+  return isValidPostDate(m[2]) ? m[1] : null
+}
+
+export function parsePostSheetPath(pathname: string): string | null {
+  const m = pathname.match(POST_SHEET_RE)
+  return m && isValidPostDate(m[2]) ? m[1] : null
 }
 
 export type ByteRange = { start: number; end: number }
@@ -136,6 +145,13 @@ export async function handlePostMedia(
   url: URL,
 ): Promise<Response> {
   if (request.method !== 'GET' && request.method !== 'HEAD') return methodNotAllowed()
+  const sheetId = parsePostSheetPath(url.pathname)
+  const sheet = sheetId && env.STATE ? await env.STATE.get(`postsheet:${sheetId}`, 'arrayBuffer') : null
+  if (sheet) {
+    return new Response(request.method === 'HEAD' ? null : sheet, {
+      headers: { 'content-type': 'image/jpeg', 'cache-control': POST_JSON_CACHE, 'x-content-type-options': 'nosniff' },
+    })
+  }
   const date = parsePostMediaPath(url.pathname)
   if (!date || !env.STATE) {
     return new Response('Not Found', {

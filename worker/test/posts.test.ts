@@ -244,3 +244,22 @@ test('GET/HEAD /media/posts/<date>.mp4 serves video/mp4 with Content-Length and 
   }
   assert.deepEqual(reads, [])
 })
+
+test('two videos a day: picks, entries, MP4 and contact sheet', async () => {
+  const { call } = setup({
+    'post:2026-12-22-picks': '{"picks":[]}',
+    'post:2026-12-22-2': '{"id":"2026-12-22-2"}',
+    'postvideo:2026-12-22-2': new Uint8Array([1, 2, 3]),
+    'postsheet:2026-12-22-2': new Uint8Array([4, 5]),
+  })
+  assert.equal((await call('/api/posts/2026-12-22-picks')).status, 200)
+  assert.deepEqual(await (await call('/api/posts/2026-12-22-2')).json(), { id: '2026-12-22-2' })
+  assert.equal((await call('/api/posts/2026-12-22-1')).status, 404)
+  assert.equal((await call('/media/posts/2026-12-22-2.mp4')).headers.get('content-type'), 'video/mp4')
+  const sheet = await call('/media/posts/2026-12-22-2.jpg')
+  assert.equal(sheet.headers.get('content-type'), 'image/jpeg')
+  assert.equal((await sheet.arrayBuffer()).byteLength, 2)
+  for (const bad of ['/api/posts/2026-12-22-3', '/api/posts/2026-02-30-1', '/media/posts/2026-12-22-picks.mp4', '/media/posts/2026-12-22.jpg', '/media/posts/2026-12-22-1.jpg']) {
+    assert.equal((await call(bad)).status, 404, bad)
+  }
+})

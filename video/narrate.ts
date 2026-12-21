@@ -293,20 +293,16 @@ export type NarrationResult = {
 
 export type GenerateNarrationOptions = {
   voice?: string
+  /** 1 = normal pace, below 1 = slower. */
+  speed?: number
   dtype?: 'fp32' | 'fp16' | 'q8' | 'q4' | 'q4f16'
   modelId?: string
 }
 
-/**
- * Generate a local WAV voiceover using Kokoro TTS (kokoro-js, CPU).
- * Returns the script text, output WAV path, and audio duration in seconds.
- */
-export async function generateNarrationWav(
-  draft: PostDraft,
-  outPath: string,
+/** Load Kokoro TTS once; the returned function writes one WAV per call and returns its length in seconds. */
+export async function loadSpeaker(
   opts: GenerateNarrationOptions = {},
-): Promise<NarrationResult> {
-  const script = buildNarrationScript(draft)
+): Promise<(script: string, outPath: string) => Promise<number>> {
   const modelId = opts.modelId ?? KOKORO_MODEL_ID
   const dtype = opts.dtype ?? KOKORO_DTYPE
   const voice = opts.voice ?? KOKORO_DEFAULT_VOICE
@@ -350,13 +346,27 @@ export async function generateNarrationWav(
     device: 'cpu',
   })
 
-  const audio = await tts.generate(script, {
-    voice: voice as Parameters<typeof tts.generate>[1] extends { voice?: infer V } ? V : never,
-  })
+  return async (script, outPath) => {
+    const audio = await tts.generate(script, {
+      voice: voice as Parameters<typeof tts.generate>[1] extends { voice?: infer V } ? V : never,
+      ...(opts.speed ? { speed: opts.speed } : {}),
+    })
+    mkdirSync(dirname(outPath), { recursive: true })
+    await audio.save(outPath)
+    return audio.audio.length / audio.sampling_rate
+  }
+}
 
-  mkdirSync(dirname(outPath), { recursive: true })
-  await audio.save(outPath)
-
-  const durationSec = audio.audio.length / audio.sampling_rate
-  return { script, wavPath: outPath, durationSec }
+/**
+ * Generate a local WAV voiceover using Kokoro TTS (kokoro-js, CPU).
+ * Returns the script text, output WAV path, and audio duration in seconds.
+ */
+export async function generateNarrationWav(
+  draft: PostDraft,
+  outPath: string,
+  opts: GenerateNarrationOptions = {},
+): Promise<NarrationResult> {
+  const script = buildNarrationScript(draft)
+  const speak = await loadSpeaker(opts)
+  return { script, wavPath: outPath, durationSec: await speak(script, outPath) }
 }

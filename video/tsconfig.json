@@ -13,5 +13,5 @@
     "resolveJsonModule": true,
     "isolatedModules": true
   },
-  "include": ["src", "render.ts", "narrate.ts"]
+  "include": ["src", "render.ts", "render-repo.ts", "capture.ts", "narrate.ts"]
 }

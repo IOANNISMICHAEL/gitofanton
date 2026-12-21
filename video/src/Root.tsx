@@ -1,7 +1,9 @@
 import React from 'react'
 import { type CalculateMetadataFunction, Composition } from 'remotion'
 import { CountdownVideo } from './compositions/CountdownVideo'
+import { RepoVideo } from './compositions/RepoVideo'
 import { SpotlightVideo } from './compositions/SpotlightVideo'
+import { REPO_COMPOSITION_ID, repoTotalFrames, type RepoVideoProps } from './repo'
 import {
   COMPOSITION_ID,
   COUNTDOWN_FRAMES,
@@ -16,6 +18,22 @@ import {
   type PostFormat,
   type VideoProps,
 } from './types'
+
+const SAMPLE_REPO: RepoVideoProps = {
+  spec: {
+    date: '2026-12-21',
+    name: 'owner/tool',
+    tool: 'Tool',
+    stars: 1000,
+    gain: 100,
+    page: { file: 'page.png', width: 1240, height: 8600 },
+    tags: [],
+    hook: { title: 'Hook', caption: 'Caption', say: 'Hook.' },
+    scenes: [],
+    outro: { say: 'Outro.' },
+  },
+  voice: [{ durationSec: 2 }, { durationSec: 2 }],
+}
 
 const TAIL_PADDING_SECONDS = 1.5
 
@@ -45,6 +63,16 @@ const calculateSpotlightMetadata = makeCalculateMetadata(SPOTLIGHT_FRAMES)
 export const RemotionRoot: React.FC = () => {
   return (
     <>
+      <Composition
+        id={REPO_COMPOSITION_ID}
+        component={RepoVideo}
+        durationInFrames={repoTotalFrames(SAMPLE_REPO.voice)}
+        fps={VIDEO_FPS}
+        width={VIDEO_WIDTH}
+        height={VIDEO_HEIGHT}
+        defaultProps={SAMPLE_REPO}
+        calculateMetadata={({ props }) => ({ durationInFrames: repoTotalFrames(props.voice) })}
+      />
       <Composition
         id={COMPOSITION_ID['top5-trending']}
         component={CountdownVideo}

@@ -37,7 +37,7 @@ jobs:
     permissions:
       contents: write # keep-alive commit below
       issues: write # data warnings (keep-good step) reach the owner as a GitHub issue email
-    timeout-minutes: 30 # pipeline ~8 min + build with 10,000 item pages
+    timeout-minutes: 60 # pipeline up to ~27 min (2026-12-21) + build and deploy; 30 cut off the deploy
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

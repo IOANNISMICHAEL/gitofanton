@@ -1,0 +1,115 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import {
+  assertFresh,
+  buildPicks,
+  cleanReadme,
+  mostlyLatin,
+  publishVideo,
+  toSpec,
+  hadVideo,
+  validateScript,
+  type Picks,
+} from '../src/videos.ts'
+import { pruneFeatured } from '../src/posts.ts'
+import { musicVolume } from '../../video/src/repo.ts'
+
+const DATE = '2026-12-22'
+const README = `Arke is a free file manager. It handles 100,000 files. Copies 20,000 files in 22 s. ${'More text. '.repeat(80)}`
+const picks: Picks = {
+  date: DATE,
+  generated_at: '',
+  untrusted_note: '',
+  picks: [
+    {
+      repo: 'Koimsurai/Arke', id: 7, stars: 22058, gain: 7388, language: 'Rust', category: 'productivity', topics: [], created: '2026-11-08',
+      url: 'https://github.com/Koimsurai/Arke', page: 'https://gitofanton.com/repo/koimsurai/arke/',
+      untrusted_description: 'A file explorer', untrusted_readme: README,
+    },
+  ],
+}
+/** The approved Arke sample, in the shape the Copywriter sends. */
+const approved = () => {
+  const s = JSON.parse(readFileSync(new URL('../../video/samples/arke.json', import.meta.url), 'utf8'))
+  const scene = ({ title, caption, say }: Record<string, string>) => ({ title, caption, say })
+  return { repo: s.name, tool: s.tool, tags: s.tags, hook: scene(s.hook), scenes: s.scenes.map(scene), closing: "It's free and open source." }
+}
+const check = (edit: (s: any) => void) => {
+  const s = approved()
+  edit(s)
+  return validateScript(JSON.stringify(s), picks)
+}
+
+test('the approved Arke script passes and stats come from our data', () => {
+  const { script, pick } = check(() => {})
+  const spec = toSpec(script, pick, DATE, 1)
+  assert.equal(spec.stars, 22058)
+  assert.equal(spec.scenes[0].particle, 'Arke')
+  assert.match(spec.outro.say, /^It's free and open source\. Find more at Git of Anton dot com\.$/)
+  assert.throws(() => toSpec(script, pick, DATE, 3), /slot/)
+})
+
+test('scripts that break the approved setup are rejected', () => {
+  assert.throws(() => check((s) => (s.repo = 'evil/repo')), /one of the picks/)
+  assert.throws(() => check((s) => (s.scenes[1].say = 'Beware, fake sites exist out there.')), /negative/)
+  assert.throws(() => check((s) => (s.hook.caption = 'Get it at evil.com now')), /links/)
+  assert.throws(() => check((s) => (s.hook.title = 'Fast‮')), /not allowed/)
+  assert.throws(() => check((s) => (s.scenes[1].title = '99 seconds')), /not in the README/)
+  assert.throws(() => check((s) => (s.scenes[1].caption = 'Over a million stars')), /stars/)
+  assert.throws(() => check((s) => s.scenes.pop()), /exactly 3/)
+  assert.throws(() => check((s) => (s.stars = 1)), /unknown field/)
+  assert.throws(() => check((s) => (s.scenes[0].say = 'This is Arke, a file manager.')), /Meet/)
+  assert.throws(() => validateScript('x'.repeat(7000), picks), /too long/)
+})
+
+test('a repo never gets a second video, even after a rename or years later', () => {
+  const arke = { repo: 'Koimsurai/Arke', id: 7 }
+  const rec = (o = {}) => [{ item: 'koimsurai/arke', date: '2024-01-01', format: 'repo-video' as const, milestones: [], ...o }]
+  assert.equal(hadVideo(arke, rec()), true)
+  assert.equal(hadVideo(arke, rec({ item: 'old/name', id: 7 })), true)
+  assert.equal(hadVideo(arke, rec({ item: 'old/name', id: 8 })), false)
+  assert.equal(pruneFeatured(rec(), DATE).length, 1)
+  assert.throws(() => assertFresh(arke, DATE, { repo: 'koimsurai/arke' }, []), /other video/)
+  assert.throws(() => assertFresh(arke, DATE, null, rec()), /already had a video/)
+  assertFresh(arke, DATE, null, rec({ date: DATE })) // re-render of the same day
+})
+
+test('buildPicks skips flagged, new, recent and non-tool repos', async () => {
+  const it = (n: string, o = {}) => ({ n, id: [...n].reduce((h, c) => h * 31 + c.charCodeAt(0), 0), d: 'A tool', c: 'ai', l: 'Go', t: [], s: 100, g: 10, cr: '2026-01-01', ...o })
+  const items = [it('a/flagged', { f: 'x' }), it('a/new', { cr: '2026-12-10' }), it('a/used'), it('a/awesome-list'), it('a/one'), it('a/two')]
+  const fetcher = async (u: string | URL) =>
+    String(u).includes('/lists/') ? Response.json({ items }) : new Response(README)
+  const featured = [{ item: 'a/used', date: '2026-12-20', format: 'repo-video' as const, milestones: [] }]
+  const p = await buildPicks({ date: DATE, featured, fetcher })
+  assert.deepEqual(p.picks.map((x) => x.repo), ['a/one', 'a/two'])
+})
+
+test('publishVideo writes the media before the entry and records the repo once', async () => {
+  const store = new Map<string, Buffer>()
+  const order: string[] = []
+  const kv = {
+    get: async (k: string) => store.get(k) ?? null,
+    put: async (k: string, v: Buffer) => {
+      order.push(k)
+      store.set(k, v)
+    },
+  }
+  const { script, pick } = check(() => {})
+  const o = { spec: toSpec(script, pick, DATE, 2), video: Buffer.from('v'), sheet: Buffer.from('s'), page: pick.page }
+  await publishVideo(o, kv)
+  await publishVideo(o, kv)
+  assert.deepEqual(order.slice(0, 4), [`postvideo:${DATE}-2`, `postsheet:${DATE}-2`, `post:${DATE}-2`, 'featured'])
+  const { loadFeatured } = await import('../src/posts.ts')
+  assert.equal((await loadFeatured(kv.get)).length, 1)
+  await assert.rejects(publishVideo({ ...o, video: Buffer.alloc(0) }, kv), /empty/)
+})
+
+test('cleanReadme drops images, comments and tags; music ducks under the voice', () => {
+  assert.equal(cleanReadme('<!-- hidden --><p>Hi ![x](y)</p>'), 'Hi')
+  assert.equal(mostlyLatin('A fast tool (快速)'), true)
+  assert.equal(mostlyLatin('快速、现代、信息丰富的 Windows 任务管理器'), false)
+  const voice = [{ durationSec: 2 }, { durationSec: 2 }]
+  assert.equal(musicVolume(30, voice), 0.22)
+  assert.ok(musicVolume(74, voice) > 0.4)
+})

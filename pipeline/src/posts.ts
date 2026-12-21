@@ -49,7 +49,10 @@ export type Milestone = 'first_no1' | 'stars_10k' | 'stars_50k' | 'stars_100k' |
 export type FeaturedRecord = {
   item: string
   date: string
-  format: PostFormat
+  /** `repo-video` = the daily explainer videos (videos.ts). */
+  format: PostFormat | 'repo-video'
+  /** GitHub repo id, so a renamed repo still counts as used. */
+  id?: number
   milestones: Milestone[]
 }
 
@@ -305,7 +308,7 @@ export function evaluateEligibility(
   return { eligible: true, milestones: fresh, milestoneOverride: false }
 }
 
-/** Prune featured records older than `retentionDays` (default 60) relative to `date`. */
+/** Prune featured records older than `retentionDays` (default 60) relative to `date`. Repo videos stay forever: a repo never gets a second one. */
 export function pruneFeatured(
   records: readonly FeaturedRecord[],
   date: string,
@@ -314,6 +317,7 @@ export function pruneFeatured(
   assertValidDate(date)
   return records.filter((r) => {
     if (!r || typeof r.item !== 'string' || !isValidDate(r.date)) return false
+    if (r.format === 'repo-video') return true
     const age = daysBetween(r.date, date)
     return age <= retentionDays
   })

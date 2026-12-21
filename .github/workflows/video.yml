@@ -1,0 +1,85 @@
+name: video
+
+# Renders one repo-explainer video from a script and publishes it to KV as `<date>-<slot>`.
+# Started by the Multica Producer. Nothing here posts to social media; that needs the owner's approval in Multica.
+# The script is untrusted text: it reaches the code only through env vars and is checked in pipeline/src/videos.ts.
+run-name: video ${{ inputs.date }}-${{ inputs.slot }}
+on:
+  workflow_dispatch:
+    inputs:
+      date:
+        description: 'UTC date YYYY-MM-DD'
+        required: true
+        type: string
+      slot:
+        description: 'First or second video of the day'
+        required: true
+        type: choice
+        options: ['1', '2']
+      script:
+        description: 'Script JSON (repo, tool, tags, hook, scenes, closing)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  # Per slot, so a queued video 2 is never dropped by a new video 1.
+  group: video-${{ inputs.slot }}
+  cancel-in-progress: false
+
+jobs:
+  render:
+    if: github.repository == 'IOANNISMICHAEL/gitofanton'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      # Not secret: resource id, same as wrangler.jsonc and metrics-snapshot.yml.
+      KV_NAMESPACE_ID: b35469b49bd34a39bd0503d95b7fe52c
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            video/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+
+      - name: Check the script
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          VIDEO_DATE: ${{ inputs.date }}
+          VIDEO_SLOT: ${{ inputs.slot }}
+          VIDEO_SCRIPT: ${{ inputs.script }}
+        run: node pipeline/src/videos.ts spec --out "$RUNNER_TEMP/spec.json"
+
+      - name: Install video packages
+        run: |
+          pnpm --dir video install --frozen-lockfile
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Cache Chrome Headless Shell
+        uses: actions/cache@v4
+        with:
+          path: video/node_modules/.remotion
+          key: remotion-browser-${{ runner.os }}-${{ hashFiles('video/pnpm-lock.yaml') }}
+      - name: Cache Kokoro TTS model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/kokoro-tts
+          key: kokoro-tts-${{ runner.os }}-onnx-community-Kokoro-82M-v1.0-ONNX-q8-${{ hashFiles('video/pnpm-lock.yaml') }}
+
+      - name: Render
+        run: |
+          KOKORO_CACHE_DIR="$HOME/.cache/kokoro-tts" pnpm --dir video exec node render-repo.ts --spec "$RUNNER_TEMP/spec.json" --out "$RUNNER_TEMP/video.mp4"
+          ffmpeg -y -v error -i "$RUNNER_TEMP/video.mp4" -vf "fps=1/4,scale=324:-2,tile=5x3" -frames:v 1 -q:v 4 "$RUNNER_TEMP/sheet.jpg"
+
+      - name: Publish
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node pipeline/src/videos.ts publish --spec "$RUNNER_TEMP/spec.json" --video "$RUNNER_TEMP/video.mp4" --sheet "$RUNNER_TEMP/sheet.jpg"
