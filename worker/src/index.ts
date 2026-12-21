@@ -195,6 +195,15 @@ export default {
     // Long-tail item pages and permanent-URL redirects (phase 2 steps 3-4).
     // With assets.not_found_handling="none", static assets are served directly without invoking
     // the Worker; only requests with no matching static file reach here.
+    // Build files (CSS/JS) reach here only while a deploy is still spreading. Never cache that miss:
+    // a cached 404 leaves the site unstyled for minutes at the edge and for hours in the browser.
+    if (url.pathname.startsWith('/_next/')) {
+      return new Response(request.method === 'HEAD' ? null : 'Not found', {
+        status: 404,
+        headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
+      })
+    }
+
     if (request.method === 'GET' || request.method === 'HEAD') {
       const item = parseItemPath(url.pathname)
       const kindBucket = item ? item.path.split('/')[0] : 'other'

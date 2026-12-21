@@ -258,3 +258,11 @@ test('I4: non-sitemap-eligible items emit noindex,follow using the shared config
   assert.equal(isSitemapEligible(noDesc), false)
   assert.match(renderItemHtml(noDesc, GENERATED_AT), /<meta name="robots" content="noindex,follow">/)
 })
+
+test('missing build files are never cached, so a deploy in progress cannot leave the site unstyled', async () => {
+  const w = setupPages({})
+  const res = await w.call('/_next/static/css/abc123.css')
+  assert.equal(res.status, 404)
+  assert.equal(res.headers.get('cache-control'), 'no-store')
+  assert.equal(w.cacheSize(), 0)
+})
