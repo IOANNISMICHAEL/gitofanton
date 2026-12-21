@@ -34,7 +34,16 @@ export type RepoVideoProps = {
   musicFile?: string
 }
 
+export type RepoCoverProps = {
+  name: string
+  tool: string
+  tagline: string
+  /** Cover source image staged in the publicDir. */
+  imageFile: string
+}
+
 export const REPO_COMPOSITION_ID = 'RepoExplainer'
+export const COVER_COMPOSITION_ID = 'RepoCover'
 export const REPO_FPS = 30
 const LEAD_FRAMES = 6
 const GAP_FRAMES = 16

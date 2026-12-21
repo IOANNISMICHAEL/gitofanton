@@ -6,6 +6,8 @@ import {
   buildPicks,
   cleanReadme,
   mostlyLatin,
+  pickCoverImage,
+  publishCover,
   publishVideo,
   toSpec,
   hadVideo,
@@ -126,7 +128,74 @@ test('buildPicks skips flagged, new, recent and non-tool repos', async () => {
   assert.deepEqual(p.picks.map((x) => x.repo), ['a/one', 'a/two'])
 })
 
-test('publishVideo writes the media before the entry and records the repo once', async () => {
+function fakePng(width: number, totalBytes = 12_000): Buffer {
+  const buf = Buffer.alloc(totalBytes)
+  // PNG magic + IHDR chunk header + width (4 bytes BE at offset 16)
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]).copy(buf, 0)
+  buf.writeUInt32BE(width, 16)
+  buf.writeUInt32BE(600, 20)
+  return buf
+}
+
+function fakeJpeg(totalBytes = 15_000): Buffer {
+  const buf = Buffer.alloc(totalBytes)
+  buf[0] = 0xff
+  buf[1] = 0xd8
+  buf[2] = 0xff
+  buf[3] = 0xe0
+  return buf
+}
+
+test('pickCoverImage skips badges, icons, tiny/narrow images, resolves relative URLs, and falls back to OpenGraph', async () => {
+  const seen: string[] = []
+  const goodPng = fakePng(1200, 16_000)
+  const narrowPng = fakePng(200, 16_000)
+  const smallPng = fakePng(1200, 4_000)
+  const ogPng = fakePng(1200, 20_000)
+
+  const readme = [
+    '<img src="resources/icon.png" width="64" />',
+    '![stars](https://img.shields.io/github/stars/acme/tool)',
+    '![badgen](https://badgen.net/badge/license/MIT/blue)',
+    '![badge](https://example.com/api/badge/status.png)',
+    '![svg](docs/logo.svg)',
+    '![stats](https://github-readme-stats.vercel.app/api?username=acme)',
+    '![history](https://api.star-history.com/svg?repos=acme/tool)',
+    '![contrib](https://contrib.rocks/image?repo=acme/tool)',
+    '![insecure](http://example.com/shot.png)',
+    '![too-small](docs/small.png)',
+    '![too-narrow](docs/narrow.png)',
+    '![hero](./docs/hero.png)',
+  ].join('\n')
+
+  const fetcher = async (u: string | URL) => {
+    const url = String(u)
+    seen.push(url)
+    if (url.endsWith('/docs/small.png')) return new Response(new Uint8Array(smallPng))
+    if (url.endsWith('/docs/narrow.png')) return new Response(new Uint8Array(narrowPng))
+    if (url.endsWith('/docs/hero.png')) return new Response(new Uint8Array(goodPng))
+    if (url.startsWith('https://opengraph.githubassets.com/1/')) return new Response(new Uint8Array(ogPng))
+    return new Response('not found', { status: 404 })
+  }
+
+  const picked = await pickCoverImage('acme/tool', readme, { fetcher })
+  assert.equal(picked.url, 'https://raw.githubusercontent.com/acme/tool/HEAD/docs/hero.png')
+  assert.equal(picked.ext, 'png')
+  assert.equal(picked.fallback, false)
+  // Badges, svg, http, and width=64 icon were never even fetched
+  assert.deepEqual(seen, [
+    'https://raw.githubusercontent.com/acme/tool/HEAD/docs/small.png',
+    'https://raw.githubusercontent.com/acme/tool/HEAD/docs/narrow.png',
+    'https://raw.githubusercontent.com/acme/tool/HEAD/docs/hero.png',
+  ])
+
+  // Fallback to GitHub OpenGraph when README has only badges / no valid image
+  const fb = await pickCoverImage('acme/tool', '![badge](https://shields.io/badge/a-b-green.svg)', { fetcher })
+  assert.equal(fb.url, 'https://opengraph.githubassets.com/1/acme/tool')
+  assert.equal(fb.fallback, true)
+})
+
+test('publishVideo writes the media before the entry, validates JPEG cover, and records the repo once', async () => {
   const store = new Map<string, Buffer>()
   const order: string[] = []
   const kv = {
@@ -137,13 +206,26 @@ test('publishVideo writes the media before the entry and records the repo once',
     },
   }
   const { script, pick } = check(() => {})
-  const o = { spec: toSpec(script, pick, DATE, 2), video: Buffer.from('v'), sheet: Buffer.from('s'), page: pick.page }
+  const o = { spec: toSpec(script, pick, DATE, 2), video: Buffer.from('v'), sheet: Buffer.from('s'), cover: fakeJpeg(), page: pick.page }
+  const post = await publishVideo(o, kv)
+  assert.equal(post.cover, `https://gitofanton.com/media/posts/${DATE}-2-cover.jpg`)
   await publishVideo(o, kv)
-  await publishVideo(o, kv)
-  assert.deepEqual(order.slice(0, 4), [`postvideo:${DATE}-2`, `postsheet:${DATE}-2`, `post:${DATE}-2`, 'featured'])
+  assert.deepEqual(order.slice(0, 5), [`postvideo:${DATE}-2`, `postsheet:${DATE}-2`, `postcover:${DATE}-2`, `post:${DATE}-2`, 'featured'])
   const { loadFeatured } = await import('../src/posts.ts')
   assert.equal((await loadFeatured(kv.get)).length, 1)
   await assert.rejects(publishVideo({ ...o, video: Buffer.alloc(0) }, kv), /empty/)
+  await assert.rejects(publishVideo({ ...o, cover: Buffer.alloc(0) }, kv), /missing or not a JPEG/)
+  await assert.rejects(publishVideo({ ...o, cover: fakePng(1200, 15_000) }, kv), /not a JPEG/)
+  await assert.rejects(publishVideo({ ...o, cover: fakeJpeg(5_000) }, kv), /> 10 KB/)
+  await assert.rejects(publishVideo({ ...o, cover: fakeJpeg(8 * 1024 * 1024) }, kv), /< 8 MB/)
+
+  // publishCover updates postcover:<id> and adds cover to existing post:<id>
+  const legacyId = `${DATE}-1`
+  store.set(`post:${legacyId}`, Buffer.from(JSON.stringify({ id: legacyId, repo: 'acme/tool' })))
+  const updated = await publishCover({ id: legacyId, cover: fakeJpeg() }, kv)
+  assert.equal(updated.cover, `https://gitofanton.com/media/posts/${legacyId}-cover.jpg`)
+  assert.ok(store.has(`postcover:${legacyId}`))
+  await assert.rejects(publishCover({ id: '2026-12-25-1', cover: fakeJpeg() }, kv), /No post record/)
 })
 
 test('cleanReadme drops images, comments and tags; music ducks under the voice', () => {

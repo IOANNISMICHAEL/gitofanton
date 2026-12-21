@@ -1,7 +1,8 @@
 // Two repo-explainer videos a day (Phase 6): the day's picks, script validation and KV publishing.
-//   node pipeline/src/videos.ts picks   [--date D] [--dry-run]         -> KV `post:<date>-picks`
-//   node pipeline/src/videos.ts spec    --out spec.json                -> validated spec (env VIDEO_DATE, VIDEO_SLOT, VIDEO_SCRIPT)
-//   node pipeline/src/videos.ts publish --spec S --video V --sheet J   -> KV `postvideo:`, `postsheet:`, `post:<date>-<slot>`
+//   node pipeline/src/videos.ts picks   [--date D] [--dry-run]                      -> KV `post:<date>-picks`
+//   node pipeline/src/videos.ts spec    --out spec.json [--cover-image img]         -> validated spec (env VIDEO_DATE, VIDEO_SLOT, VIDEO_SCRIPT)
+//   node pipeline/src/videos.ts publish --spec S --video V --sheet J --cover C      -> KV `postvideo:`, `postsheet:`, `postcover:`, `post:<date>-<slot>`
+//   node pipeline/src/videos.ts cover   --id <date>-<slot> --cover C                -> KV `postcover:<id>` and `cover` on existing `post:<id>`
 // The script is written by an agent that has read a third-party README, so it is treated as untrusted:
 // the repo must be one of the day's picks, and stars, links and the closing line come from our data only.
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -51,6 +52,258 @@ export const picksKey = (date: string) => `post:${assertValidDate(date)}-picks`
 export const videoId = (date: string, slot: number) => {
   if (slot !== 1 && slot !== 2) throw new Error(`Invalid slot (expected 1 or 2): ${slot}`)
   return `${assertValidDate(date)}-${slot}`
+}
+
+const POST_ID_RE = /^(\d{4}-\d{2}-\d{2})-([12])$/
+export const parseVideoId = (id: string) => {
+  const m = id.match(POST_ID_RE)
+  if (!m) throw new Error(`Invalid video id (expected YYYY-MM-DD-1 or -2): ${id}`)
+  return videoId(m[1], Number(m[2]))
+}
+
+// ---------- cover source image picking ----------
+
+export const COVER_SOURCE_MIN_BYTES = 8 * 1024
+export const COVER_SOURCE_MAX_BYTES = 10 * 1024 * 1024
+export const COVER_SOURCE_MIN_WIDTH = 400
+const COVER_SOURCE_TIMEOUT_MS = 10_000
+const COVER_MAX_CANDIDATES = 8
+
+export const COVER_MIN_BYTES = 10 * 1024
+export const COVER_MAX_BYTES = 8 * 1024 * 1024
+
+const SKIP_COVER_URL_RE = /(?:shields\.io|badgen|img\.shields|\/badge(?:\b|\/|\.|[-_])|github-readme-stats|star-history|contrib\.rocks)/i
+const RASTER_EXT_RE = /\.(png|jpe?g|webp|gif)$/i
+const ANY_EXT_RE = /\.[a-z0-9]{1,8}$/i
+const GITHUB_BLOB_RE = /^https:\/\/github\.com\/([A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100})\/blob\/(.+)$/
+const SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/
+const IMG_TAG_OR_MD_RE = /!\[[^\]]*\]\(\s*(?:<([^>]+)>|([^\s)]+))[^)]*\)|<img\b([^>]*?)>/gi
+
+const attrNum = (attrs: string, name: string): number | null => {
+  const m = attrs.match(new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]+)"|'([^']+)'|([^\\s"'>]+))`, 'i'))
+  const raw = (m?.[1] ?? m?.[2] ?? m?.[3] ?? '').trim()
+  const px = raw.match(/^(\d+)(?:px)?$/i)
+  return px ? Number(px[1]) : null
+}
+
+const attrSrc = (attrs: string): string | null => {
+  const m = attrs.match(/\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'>]+))/i)
+  return (m?.[1] ?? m?.[2] ?? m?.[3] ?? '').trim() || null
+}
+
+function resolveCoverCandidate(raw: string, repo: string): string | null {
+  const cleaned = raw.trim().replace(/&amp;/gi, '&')
+  if (!cleaned || cleaned.startsWith('#') || cleaned.startsWith('//')) return null
+  let resolved: URL
+  if (SCHEME_RE.test(cleaned)) {
+    if (!cleaned.toLowerCase().startsWith('https://')) return null
+    try {
+      resolved = new URL(cleaned)
+    } catch {
+      return null
+    }
+  } else {
+    const base = `https://raw.githubusercontent.com/${repo}/HEAD/`
+    try {
+      resolved = new URL(cleaned.replace(/^\/+/, ''), base)
+    } catch {
+      return null
+    }
+    if (resolved.origin !== 'https://raw.githubusercontent.com' || !resolved.pathname.startsWith(`/${repo}/HEAD/`)) {
+      return null
+    }
+  }
+  if (resolved.protocol !== 'https:') return null
+
+  let href = resolved.href
+  const blob = href.match(GITHUB_BLOB_RE)
+  if (blob) {
+    href = `https://raw.githubusercontent.com/${blob[1]}/${blob[2]}`
+    resolved = new URL(href)
+  }
+
+  if (SKIP_COVER_URL_RE.test(href)) return null
+  if (/\.svg$/i.test(resolved.pathname)) return null
+  if (ANY_EXT_RE.test(resolved.pathname)) {
+    if (!RASTER_EXT_RE.test(resolved.pathname)) return null
+  } else {
+    const extensionlessOk =
+      (resolved.hostname === 'github.com' && resolved.pathname.startsWith('/user-attachments/assets/')) ||
+      resolved.hostname === 'user-images.githubusercontent.com' ||
+      resolved.hostname === 'camo.githubusercontent.com'
+    if (!extensionlessOk) return null
+  }
+  return href
+}
+
+/** Extract candidate product image URLs from untrusted README markdown/HTML (URLs only, never text). */
+export function extractCoverCandidates(repo: string, readme: string): string[] {
+  const stripped = readme.replace(/<!--[\s\S]*?-->/g, '')
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const m of stripped.matchAll(IMG_TAG_OR_MD_RE)) {
+    let raw: string | null = null
+    if (m[1] || m[2]) {
+      raw = m[1] ?? m[2]
+    } else if (m[3]) {
+      const w = attrNum(m[3], 'width')
+      const h = attrNum(m[3], 'height')
+      if ((w !== null && w < COVER_SOURCE_MIN_WIDTH) || (h !== null && h < 150)) continue
+      raw = attrSrc(m[3])
+    }
+    if (!raw) continue
+    const url = resolveCoverCandidate(raw, repo)
+    if (!url || seen.has(url)) continue
+    seen.add(url)
+    out.push(url)
+  }
+  return out
+}
+
+export function detectRasterImage(buf: Buffer): { ext: 'png' | 'jpg' | 'webp' | 'gif'; width: number | null } | null {
+  if (buf.length < 10) return null
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47 &&
+    buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a
+  ) {
+    return { ext: 'png', width: buf.length >= 24 ? buf.readUInt32BE(16) : null }
+  }
+  // JPEG: FF D8 FF
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    let i = 2
+    let width: number | null = null
+    while (i + 3 < buf.length) {
+      if (buf[i] !== 0xff) break
+      while (i < buf.length && buf[i] === 0xff) i++
+      if (i >= buf.length) break
+      const marker = buf[i++]
+      if (marker === 0xd9 || marker === 0xda) break
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) continue
+      if (i + 1 >= buf.length) break
+      const segLen = buf.readUInt16BE(i)
+      if (segLen < 2 || i + segLen > buf.length) break
+      const isSof =
+        (marker >= 0xc0 && marker <= 0xc3) ||
+        (marker >= 0xc5 && marker <= 0xc7) ||
+        (marker >= 0xc9 && marker <= 0xcb) ||
+        (marker >= 0xcd && marker <= 0xcf)
+      if (isSof && segLen >= 7) {
+        width = buf.readUInt16BE(i + 5)
+        break
+      }
+      i += segLen
+    }
+    return { ext: 'jpg', width }
+  }
+  // GIF: GIF87a / GIF89a
+  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) {
+    return { ext: 'gif', width: buf.readUInt16LE(6) }
+  }
+  // WebP: RIFF....WEBP
+  if (
+    buf.length >= 16 &&
+    buf.toString('ascii', 0, 4) === 'RIFF' &&
+    buf.toString('ascii', 8, 12) === 'WEBP'
+  ) {
+    const chunk = buf.toString('ascii', 12, 16)
+    let width: number | null = null
+    if (chunk === 'VP8 ' && buf.length >= 30 && buf[23] === 0x9d && buf[24] === 0x01 && buf[25] === 0x2a) {
+      width = buf.readUInt16LE(26) & 0x3fff
+    } else if (chunk === 'VP8L' && buf.length >= 25 && buf[20] === 0x2f) {
+      width = (buf.readUInt32LE(21) & 0x3fff) + 1
+    } else if (chunk === 'VP8X' && buf.length >= 30) {
+      width = (buf[24] | (buf[25] << 8) | (buf[26] << 16)) + 1
+    }
+    return { ext: 'webp', width }
+  }
+  return null
+}
+
+async function fetchImageCapped(
+  url: string,
+  opts: { fetcher: FetchLike; timeoutMs: number; maxBytes: number },
+): Promise<Buffer | null> {
+  if (!url.startsWith('https://')) return null
+  const ac = new AbortController()
+  const timer = setTimeout(() => ac.abort(), opts.timeoutMs)
+  try {
+    const res = await opts.fetcher(url, { signal: ac.signal, headers: { 'user-agent': 'gitofanton' } })
+    if (!res.ok) return null
+    if (res.url && !res.url.startsWith('https://')) return null
+    const cl = Number(res.headers.get('content-length'))
+    if (Number.isFinite(cl) && cl > opts.maxBytes) return null
+    if (res.body) {
+      const reader = res.body.getReader()
+      const chunks: Uint8Array[] = []
+      let total = 0
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        total += value.byteLength
+        if (total > opts.maxBytes) {
+          await reader.cancel().catch(() => {})
+          return null
+        }
+        chunks.push(value)
+      }
+      return Buffer.concat(chunks, total)
+    }
+    const buf = Buffer.from(await res.arrayBuffer())
+    return buf.length > opts.maxBytes ? null : buf
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export type CoverSourceResult = {
+  url: string
+  bytes: Buffer
+  ext: 'png' | 'jpg' | 'webp' | 'gif'
+  fallback: boolean
+}
+
+/**
+ * Pick the best cover source image for a repo:
+ * first README product image (https, raster, >= 8 KB, width >= 400 px when readable),
+ * falling back to GitHub's OpenGraph social preview.
+ */
+export async function pickCoverImage(
+  repo: string,
+  readme: string,
+  opts: { fetcher?: FetchLike; timeoutMs?: number; maxBytes?: number } = {},
+): Promise<CoverSourceResult> {
+  if (!REPO_RE.test(repo)) throw new Error(`Invalid repo: ${repo}`)
+  const fetcher: FetchLike = opts.fetcher ?? ((i, init) => fetch(i, init))
+  const timeoutMs = opts.timeoutMs ?? COVER_SOURCE_TIMEOUT_MS
+  const maxBytes = opts.maxBytes ?? COVER_SOURCE_MAX_BYTES
+
+  const candidates = extractCoverCandidates(repo, readme).slice(0, COVER_MAX_CANDIDATES)
+  for (const url of candidates) {
+    const bytes = await fetchImageCapped(url, { fetcher, timeoutMs, maxBytes })
+    if (!bytes || bytes.length < COVER_SOURCE_MIN_BYTES) continue
+    const info = detectRasterImage(bytes)
+    if (!info) continue
+    if (info.width !== null && info.width < COVER_SOURCE_MIN_WIDTH) continue
+    return { url, bytes, ext: info.ext, fallback: false }
+  }
+
+  const fallbackUrl = `https://opengraph.githubassets.com/1/${repo}`
+  const bytes = await fetchImageCapped(fallbackUrl, { fetcher, timeoutMs, maxBytes })
+  const info = bytes ? detectRasterImage(bytes) : null
+  if (!bytes || !info) throw new Error(`Failed to fetch fallback cover image for ${repo}`)
+  return { url: fallbackUrl, bytes, ext: info.ext, fallback: true }
+}
+
+export function assertValidCoverJpeg(buf: Buffer | undefined): asserts buf is Buffer {
+  if (!buf || buf.length < 2 || buf[0] !== 0xff || buf[1] !== 0xd8) {
+    throw new Error('The cover is missing or not a JPEG')
+  }
+  if (buf.length <= COVER_MIN_BYTES || buf.length >= COVER_MAX_BYTES) {
+    throw new Error(`The cover must be > 10 KB and < 8 MB (got ${buf.length} bytes)`)
+  }
 }
 
 /** True when the repo ever had a video. Matches the GitHub id too, so a rename does not reset it. */
@@ -273,7 +526,7 @@ const loadOther = async (date: string, slot: number, kv: Kv): Promise<{ repo?: s
 }
 
 export async function publishVideo(
-  o: { spec: VideoSpec; video: Buffer; sheet: Buffer; page: string; now?: Date },
+  o: { spec: VideoSpec; video: Buffer; sheet: Buffer; cover: Buffer; page: string; now?: Date },
   kv: Kv = realKv,
 ) {
   const { spec } = o
@@ -281,6 +534,7 @@ export async function publishVideo(
   for (const [name, b] of [['video', o.video], ['contact sheet', o.sheet]] as const) {
     if (b.length === 0 || b.length > KV_MAX_VALUE_BYTES) throw new Error(`The ${name} is empty or over the 25 MiB KV limit`)
   }
+  assertValidCoverJpeg(o.cover)
   const post = {
     id,
     date: spec.date,
@@ -294,12 +548,14 @@ export async function publishVideo(
     page: o.page,
     video: `${SITE_URL}/media/posts/${id}.mp4`,
     sheet: `${SITE_URL}/media/posts/${id}.jpg`,
+    cover: `${SITE_URL}/media/posts/${id}-cover.jpg`,
     voice: [spec.hook, ...spec.scenes, spec.outro].map((s) => s.say),
     rendered_at: (o.now ?? new Date()).toISOString(),
   }
   // Media first, so a failure never leaves a public entry without its video.
   await kv.put(`postvideo:${id}`, o.video)
   await kv.put(`postsheet:${id}`, o.sheet)
+  await kv.put(`postcover:${id}`, o.cover)
   await kv.put(`post:${id}`, Buffer.from(JSON.stringify(post)))
   const featured = await loadFeatured(kv.get)
   const rest = featured.filter((r) => !(r.date === spec.date && r.item.toLowerCase() === spec.name.toLowerCase()))
@@ -307,8 +563,39 @@ export async function publishVideo(
     pruneFeatured([...rest, { item: spec.name, id: spec.repoId, date: spec.date, format: 'repo-video', milestones: [] }], spec.date),
     kv.put,
   )
-  log('video published', { id, repo: spec.name, bytes: o.video.length })
+  log('video published', { id, repo: spec.name, bytes: o.video.length, coverBytes: o.cover.length })
   return post
+}
+
+/** Backfill/update a cover image for an existing published post without touching the video or sheet. */
+export async function publishCover(o: { id: string; cover: Buffer }, kv: Kv = realKv) {
+  const id = parseVideoId(o.id)
+  assertValidCoverJpeg(o.cover)
+  const existing = await kv.get(`post:${id}`)
+  if (!existing) throw new Error(`No post record found for ${id}`)
+  const post = JSON.parse(existing.toString('utf8')) as Record<string, unknown>
+  const coverUrl = `${SITE_URL}/media/posts/${id}-cover.jpg`
+  const updated = { ...post, cover: coverUrl }
+  await kv.put(`postcover:${id}`, o.cover)
+  await kv.put(`post:${id}`, Buffer.from(JSON.stringify(updated)))
+  log('cover published', { id, bytes: o.cover.length })
+  return updated
+}
+
+async function fetchRawReadme(repo: string, githubToken?: string): Promise<string> {
+  try {
+    const res = await fetch(`https://api.github.com/repos/${repo}/readme`, {
+      headers: {
+        accept: 'application/vnd.github.raw+json',
+        'user-agent': 'gitofanton',
+        ...(githubToken ? { authorization: `Bearer ${githubToken}` } : {}),
+      },
+      signal: AbortSignal.timeout(COVER_SOURCE_TIMEOUT_MS),
+    })
+    return res.ok ? await res.text() : ''
+  } catch {
+    return ''
+  }
 }
 
 // ---------- CLI ----------
@@ -335,16 +622,35 @@ async function main() {
     const { script, pick } = validateScript(process.env.VIDEO_SCRIPT ?? '', await loadPicks(date))
     videoId(date, slot)
     assertFresh(pick, date, await loadOther(date, slot, realKv), await loadFeatured())
-    writeFileSync(need('out'), JSON.stringify(toSpec(script, pick, date, slot), null, 2))
+    const spec = toSpec(script, pick, date, slot)
+    const coverImageOut = flag('cover-image')
+    if (coverImageOut) {
+      const rawReadme = await fetchRawReadme(pick.repo, process.env.GITHUB_TOKEN)
+      const picked = await pickCoverImage(pick.repo, rawReadme)
+      writeFileSync(coverImageOut, picked.bytes)
+      writeFileSync(need('out'), JSON.stringify({ ...spec, coverSource: picked.url }, null, 2))
+      return log('spec ok', { id: videoId(date, slot), repo: pick.repo, coverSource: picked.url, coverFallback: picked.fallback })
+    }
+    writeFileSync(need('out'), JSON.stringify(spec, null, 2))
     return log('spec ok', { id: videoId(date, slot), repo: pick.repo })
   }
   if (command === 'publish') {
     const spec = JSON.parse(readFileSync(need('spec'), 'utf8')) as VideoSpec
     const page = (await loadPicks(spec.date)).picks.find((p) => p.repo === spec.name)?.page ?? SITE_URL
-    await publishVideo({ spec, video: readFileSync(need('video')), sheet: readFileSync(need('sheet')), page })
+    await publishVideo({
+      spec,
+      video: readFileSync(need('video')),
+      sheet: readFileSync(need('sheet')),
+      cover: readFileSync(need('cover')),
+      page,
+    })
     return
   }
-  throw new Error(`Unknown command "${command}". Expected picks, spec or publish.`)
+  if (command === 'cover') {
+    await publishCover({ id: need('id'), cover: readFileSync(need('cover')) })
+    return
+  }
+  throw new Error(`Unknown command "${command}". Expected picks, spec, publish or cover.`)
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main()

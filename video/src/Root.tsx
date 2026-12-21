@@ -1,7 +1,14 @@
 import React from 'react'
-import { Composition } from 'remotion'
+import { Composition, Still } from 'remotion'
+import { RepoCover } from './compositions/RepoCover'
 import { RepoVideo } from './compositions/RepoVideo'
-import { REPO_COMPOSITION_ID, repoTotalFrames, type RepoVideoProps } from './repo'
+import {
+  COVER_COMPOSITION_ID,
+  REPO_COMPOSITION_ID,
+  repoTotalFrames,
+  type RepoCoverProps,
+  type RepoVideoProps,
+} from './repo'
 import { VIDEO_FPS, VIDEO_HEIGHT, VIDEO_WIDTH } from './types'
 
 const SAMPLE_REPO: RepoVideoProps = {
@@ -20,17 +27,33 @@ const SAMPLE_REPO: RepoVideoProps = {
   voice: [{ durationSec: 2 }, { durationSec: 2 }],
 }
 
+const SAMPLE_COVER: RepoCoverProps = {
+  name: 'owner/tool',
+  tool: 'Tool',
+  tagline: 'Open source tool',
+  imageFile: 'cover.png',
+}
+
 export const RemotionRoot: React.FC = () => {
   return (
-    <Composition
-      id={REPO_COMPOSITION_ID}
-      component={RepoVideo}
-      durationInFrames={repoTotalFrames(SAMPLE_REPO.voice)}
-      fps={VIDEO_FPS}
-      width={VIDEO_WIDTH}
-      height={VIDEO_HEIGHT}
-      defaultProps={SAMPLE_REPO}
-      calculateMetadata={({ props }) => ({ durationInFrames: repoTotalFrames(props.voice) })}
-    />
+    <>
+      <Composition
+        id={REPO_COMPOSITION_ID}
+        component={RepoVideo}
+        durationInFrames={repoTotalFrames(SAMPLE_REPO.voice)}
+        fps={VIDEO_FPS}
+        width={VIDEO_WIDTH}
+        height={VIDEO_HEIGHT}
+        defaultProps={SAMPLE_REPO}
+        calculateMetadata={({ props }) => ({ durationInFrames: repoTotalFrames(props.voice) })}
+      />
+      <Still
+        id={COVER_COMPOSITION_ID}
+        component={RepoCover}
+        width={VIDEO_WIDTH}
+        height={VIDEO_HEIGHT}
+        defaultProps={SAMPLE_COVER}
+      />
+    </>
   )
 }

@@ -53,10 +53,11 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          GITHUB_TOKEN: ${{ github.token }}
           VIDEO_DATE: ${{ inputs.date }}
           VIDEO_SLOT: ${{ inputs.slot }}
           VIDEO_SCRIPT: ${{ inputs.script }}
-        run: node pipeline/src/videos.ts spec --out "$RUNNER_TEMP/spec.json"
+        run: node pipeline/src/videos.ts spec --out "$RUNNER_TEMP/spec.json" --cover-image "$RUNNER_TEMP/cover-source"
 
       - name: Install video packages
         run: |
@@ -75,11 +76,11 @@ jobs:
 
       - name: Render
         run: |
-          KOKORO_CACHE_DIR="$HOME/.cache/kokoro-tts" pnpm --dir video exec node render-repo.ts --spec "$RUNNER_TEMP/spec.json" --out "$RUNNER_TEMP/video.mp4"
+          KOKORO_CACHE_DIR="$HOME/.cache/kokoro-tts" pnpm --dir video exec node render-repo.ts --spec "$RUNNER_TEMP/spec.json" --out "$RUNNER_TEMP/video.mp4" --cover "$RUNNER_TEMP/cover.jpg" --cover-image "$RUNNER_TEMP/cover-source"
           ffmpeg -y -v error -i "$RUNNER_TEMP/video.mp4" -vf "fps=1/4,scale=324:-2,tile=5x3" -frames:v 1 -q:v 4 "$RUNNER_TEMP/sheet.jpg"
 
       - name: Publish
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: node pipeline/src/videos.ts publish --spec "$RUNNER_TEMP/spec.json" --video "$RUNNER_TEMP/video.mp4" --sheet "$RUNNER_TEMP/sheet.jpg"
+        run: node pipeline/src/videos.ts publish --spec "$RUNNER_TEMP/spec.json" --video "$RUNNER_TEMP/video.mp4" --sheet "$RUNNER_TEMP/sheet.jpg" --cover "$RUNNER_TEMP/cover.jpg"

@@ -7,6 +7,7 @@ import {
   isValidPostDate,
   parseByteRange,
   parsePostApiPath,
+  parsePostCoverPath,
   parsePostMediaPath,
   parsePostSheetPath,
 } from '../src/posts.ts'
@@ -93,6 +94,17 @@ test('isValidPostDate, parsePostApiPath, parsePostMediaPath, and parsePostSheetP
   assert.equal(parsePostSheetPath('/media/posts/2026-12-21-2.jpg'), '2026-12-21-2')
   for (const bad of ['/media/posts/2026-12-21.jpg', '/media/posts/2026-12-21-3.jpg', '/media/posts/2026-02-30-1.jpg']) {
     assert.equal(parsePostSheetPath(bad), null, bad)
+  }
+
+  assert.equal(parsePostCoverPath('/media/posts/2026-12-21-1-cover.jpg'), '2026-12-21-1')
+  assert.equal(parsePostCoverPath('/media/posts/2026-12-21-2-cover.jpg'), '2026-12-21-2')
+  for (const bad of [
+    '/media/posts/2026-12-21-cover.jpg',
+    '/media/posts/2026-12-21-3-cover.jpg',
+    '/media/posts/2026-02-30-1-cover.jpg',
+    '/media/posts/2026-12-21-1-cover.png',
+  ]) {
+    assert.equal(parsePostCoverPath(bad), null, bad)
   }
 })
 
@@ -267,4 +279,39 @@ test('two videos a day: picks, entries, MP4 and contact sheet', async () => {
   for (const bad of ['/api/posts/2026-12-22-3', '/api/posts/2026-02-30-1', '/media/posts/2026-12-22-picks.mp4', '/media/posts/2026-12-22.jpg', '/media/posts/2026-12-22-1.jpg']) {
     assert.equal((await call(bad)).status, 404, bad)
   }
+})
+
+test('GET/HEAD /media/posts/<date>-<slot>-cover.jpg returns 200 JPEG from KV and 404 when missing or invalid', async () => {
+  const jpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3])
+  const { call, reads } = setup({
+    'postcover:2026-12-21-1': jpg,
+  })
+
+  const ok = await call('/media/posts/2026-12-21-1-cover.jpg')
+  assert.equal(ok.status, 200)
+  assert.equal(ok.headers.get('content-type'), 'image/jpeg')
+  assert.equal(ok.headers.get('cache-control'), POST_JSON_CACHE)
+  assert.equal(ok.headers.get('x-content-type-options'), 'nosniff')
+  assert.deepEqual(new Uint8Array(await ok.arrayBuffer()), jpg)
+
+  const head = await call('/media/posts/2026-12-21-1-cover.jpg', { method: 'HEAD' })
+  assert.equal(head.status, 200)
+  assert.equal(head.headers.get('content-type'), 'image/jpeg')
+  assert.equal((await head.arrayBuffer()).byteLength, 0)
+
+  const missing = await call('/media/posts/2026-12-21-2-cover.jpg')
+  assert.equal(missing.status, 404)
+
+  const post = await call('/media/posts/2026-12-21-1-cover.jpg', { method: 'POST' })
+  assert.equal(post.status, 405)
+
+  reads.length = 0
+  for (const bad of [
+    '/media/posts/2026-12-21-cover.jpg',
+    '/media/posts/2026-12-21-3-cover.jpg',
+    '/media/posts/2026-02-30-1-cover.jpg',
+  ]) {
+    assert.equal((await call(bad)).status, 404, bad)
+  }
+  assert.deepEqual(reads, [])
 })

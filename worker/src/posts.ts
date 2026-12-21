@@ -2,7 +2,8 @@
 //   GET|HEAD /api/posts/<YYYY-MM-DD>-1 | -2    -> that day's first or second repo video (KV `post:<date>-<n>`)
 //   GET|HEAD /api/posts/<YYYY-MM-DD>-picks     -> repos the day's videos may use (KV `post:<date>-picks`)
 //   GET|HEAD /media/posts/<YYYY-MM-DD>-1|-2.mp4 -> KV `postvideo:<id>` MP4 with HEAD + HTTP Range support
-//   GET|HEAD /media/posts/<YYYY-MM-DD>-1|-2.jpg -> KV `postsheet:<id>` contact sheet of the video
+//   GET|HEAD /media/posts/<YYYY-MM-DD>-1|-2.jpg       -> KV `postsheet:<id>` contact sheet of the video
+//   GET|HEAD /media/posts/<YYYY-MM-DD>-1|-2-cover.jpg -> KV `postcover:<id>` Reel cover JPEG
 // Strict path validation ensures no other KV keys (e.g. state, urls, featured, snapshots) are ever readable.
 
 export const POST_JSON_CACHE = 'public, max-age=300'
@@ -12,6 +13,7 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 const POST_API_RE = /^\/api\/posts\/((\d{4}-\d{2}-\d{2})-(?:1|2|picks))$/
 const POST_MEDIA_RE = /^\/media\/posts\/((\d{4}-\d{2}-\d{2})-[12])\.mp4$/
 const POST_SHEET_RE = /^\/media\/posts\/((\d{4}-\d{2}-\d{2})-[12])\.jpg$/
+const POST_COVER_RE = /^\/media\/posts\/((\d{4}-\d{2}-\d{2})-[12])-cover\.jpg$/
 
 export function isValidPostDate(date: string): boolean {
   if (!DATE_RE.test(date)) return false
@@ -34,6 +36,11 @@ export function parsePostMediaPath(pathname: string): string | null {
 
 export function parsePostSheetPath(pathname: string): string | null {
   const m = pathname.match(POST_SHEET_RE)
+  return m && isValidPostDate(m[2]) ? m[1] : null
+}
+
+export function parsePostCoverPath(pathname: string): string | null {
+  const m = pathname.match(POST_COVER_RE)
   return m && isValidPostDate(m[2]) ? m[1] : null
 }
 
@@ -113,6 +120,19 @@ export async function handlePostMedia(
   url: URL,
 ): Promise<Response> {
   if (request.method !== 'GET' && request.method !== 'HEAD') return methodNotAllowed()
+  const coverId = parsePostCoverPath(url.pathname)
+  if (coverId) {
+    const cover = env.STATE ? await env.STATE.get(`postcover:${coverId}`, 'arrayBuffer') : null
+    if (!cover) {
+      return new Response('Not Found', {
+        status: 404,
+        headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
+      })
+    }
+    return new Response(request.method === 'HEAD' ? null : cover, {
+      headers: { 'content-type': 'image/jpeg', 'cache-control': POST_JSON_CACHE, 'x-content-type-options': 'nosniff' },
+    })
+  }
   const sheetId = parsePostSheetPath(url.pathname)
   const sheet = sheetId && env.STATE ? await env.STATE.get(`postsheet:${sheetId}`, 'arrayBuffer') : null
   if (sheet) {
