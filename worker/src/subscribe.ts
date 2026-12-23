@@ -486,15 +486,15 @@ async function sendConfirmEmail(apiKey: string, email: string, token: string, ve
     '<!DOCTYPE html><html lang="en"><body style="margin:0;padding:24px;background:#08090c;color:#f4f5f7;font:15px/1.6 system-ui,-apple-system,sans-serif;">',
     '<div style="max-width:520px;margin:0 auto;border:1px solid #1e2128;border-radius:10px;padding:28px;background:#0d0f14;">',
     '<p style="margin:0 0 8px;font-size:12px;letter-spacing:0.12em;text-transform:uppercase;color:#9ca3af;">Git of Anton</p>',
-    '<h1 style="margin:0 0 14px;font-size:24px;line-height:1.2;color:#f4f5f7;">Confirm your weekly email</h1>',
-    '<p style="margin:0 0 20px;color:#d1d5db;">Click the button below to confirm your subscription to the Git of Anton weekly roundup of open-source projects taking off on GitHub.</p>',
+    '<h1 style="margin:0 0 14px;font-size:24px;line-height:1.2;color:#f4f5f7;">Confirm your daily email</h1>',
+    '<p style="margin:0 0 20px;color:#d1d5db;">Click the button below to confirm your subscription to the Git of Anton daily digest of open-source projects, apps, and AI news.</p>',
     `<p style="margin:0 0 20px;"><a href="${escapeHtml(confirmUrl)}" style="display:inline-block;padding:12px 22px;border-radius:8px;background:#f4f5f7;color:#08090c;font-weight:600;font-size:14px;text-decoration:none;">Confirm subscription</a></p>`,
     `<p style="margin:0 0 16px;font-size:13px;color:#9ca3af;">Button not working? Click to <a href="${escapeHtml(confirmUrl)}" style="color:#e5e7eb;text-decoration:underline;">confirm your subscription</a>.</p>`,
     '<p style="margin:0;font-size:12px;color:#9ca3af;">This link expires in 48 hours. If you did not request this, you can safely ignore this email and nothing will be sent.</p>',
     '</div></body></html>',
   ].join('')
   const text = [
-    'Confirm your Git of Anton weekly email subscription:',
+    'Confirm your Git of Anton daily email subscription:',
     '',
     confirmUrl,
     '',
@@ -783,7 +783,7 @@ type ConfirmRow = {
 }
 
 function alreadySubscribedPage(): Response {
-  return htmlPage(200, "You're already subscribed", 'Your email is already confirmed for the Git of Anton weekly roundup.')
+  return htmlPage(200, "You're already subscribed", 'Your email is already confirmed for the Git of Anton daily digest.')
 }
 
 /** GET /api/confirm?t=<token>: renders a button that POSTs the token so link scanners never confirm. */
@@ -809,7 +809,7 @@ export async function confirmPage(env: SubscribeEnv, token: string | null, now =
   }
 
   const formHtml = `<form method="post" action="/api/confirm"><input type="hidden" name="t" value="${escapeHtml(token)}"><button type="submit" class="btn">Confirm subscription</button></form>`
-  return htmlPage(200, 'Confirm your subscription', 'Click the button below to confirm your weekly Git of Anton email.', formHtml)
+  return htmlPage(200, 'Confirm your subscription', 'Click the button below to confirm your daily Git of Anton email.', formHtml)
 }
 
 /** POST /api/confirm: validates token hash + expiry, marks confirmed (keeping confirm_token for idempotency), tries once to sync Resend. */
@@ -862,5 +862,5 @@ export async function confirmSubscription(env: SubscribeEnv, token: string | nul
     }
   }
 
-  return htmlPage(200, "You're in", 'Your subscription is confirmed. You will receive the Git of Anton weekly email every Saturday.')
+  return htmlPage(200, "You're in", 'Your subscription is confirmed. You will receive the Git of Anton daily digest every day.')
 }

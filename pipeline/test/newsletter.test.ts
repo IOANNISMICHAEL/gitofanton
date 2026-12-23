@@ -143,7 +143,7 @@ function baseFixtures() {
   }
   return {
     '/meta.json': { starsToday: 42850 },
-    '/lists/trending/week/all.json': trending,
+    '/lists/trending/today/all.json': trending,
     '/lists/rising/all.json': rising,
     '/lists/gems/all.json': gems,
     '/apps.json': apps,
@@ -218,6 +218,9 @@ test('buildNewsletter enforces eligibility (no flagged, no <30d), deduplicates, 
   assert.ok(!/leads this week|#1\b|#2\b|\+2,400|15,200 stars|42,850/i.test(visibleHtmlText), 'HTML should avoid static verifiable rank/star claims')
   assert.ok(!/leads this week|#1\b|#2\b|\+2,400|15,200 stars|42,850/i.test(nl.text), 'text should avoid static verifiable rank/star claims')
   assert.ok(!/\+2,400/.test(nl.subject), 'subject should avoid static star delta claims')
+  assert.ok(nl.subject.includes('Git of Anton Daily'))
+  assert.ok(nl.text.includes('GIT OF ANTON DAILY'))
+  assert.ok(nl.html.includes('Daily Open-Source &amp; AI Digest'))
   assert.ok(nl.text.includes(NEWSLETTER_TAGLINE))
   assert.ok(nl.subject.includes('alpha'))
 
@@ -255,6 +258,28 @@ test('buildNewsletter dry-run mode omits broadcast placeholder and allows only g
   assert.ok(!nl.text.includes(RESEND_UNSUBSCRIBE_PLACEHOLDER))
   assert.ok(nl.html.includes('Dry-run preview'))
   assertAllowedLinks(nl.html, nl.text, false, true)
+})
+
+test('daily newsletter dedupe skips recently sent repos, apps, and news and falls back gracefully when exhausted', async () => {
+  const nl = await buildNewsletter({
+    date: DATE,
+    mode: 'broadcast',
+    fetcher: mockDataFetcher(baseFixtures()),
+    sentLog: {
+      repos: [
+        { key: 'acme/alpha', date: '2026-12-25' },
+        { key: 'acme/beta', date: '2026-12-24' },
+        // Older than 14-day window -> must be pruned and eligible again
+        { key: 'acme/gamma', date: '2026-12-01' },
+      ],
+      apps: [{ key: 'apps/newest', date: '2026-12-25' }],
+      news: [{ url: 'https://openai.com/index/one', date: '2026-12-20' }],
+    },
+  })
+  assert.ok(!nl.trending.some((r) => r.name === 'acme/alpha' || r.name === 'acme/beta'))
+  assert.ok(nl.trending.some((r) => r.name === 'acme/gamma'), 'expired dedupe entry should re-enter pool')
+  assert.ok(!nl.apps.some((a) => a.name === 'apps/newest'))
+  assert.ok(!nl.news.some((n) => n.url === 'https://openai.com/index/one'))
 })
 
 test('link whitelist rejects external domains, javascript: URLs, and non-https links', () => {

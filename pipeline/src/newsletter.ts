@@ -1,16 +1,18 @@
-// Weekly newsletter builder and Resend sender (Phase 6 step 7).
+// Daily newsletter builder and Resend sender (Phase 6 step 7).
 // Reads public JSON from https://gitofanton.com/data/, applies posts.ts hard eligibility rules
-// (no flagged repos, no <30-day repos) and description sanitization, renders a rich repo-first + news
-// HTML template (with hyperlinks only, zero raw URLs in HTML, no standalone author names) + plain text
-// fallback, enforces a strict gitofanton.com / github.com / curated-feeds link whitelist, and sends
+// (no flagged repos, no <30-day repos) and description sanitization, deduplicates across consecutive
+// days using KV key `newsletter-sent`, renders an AlphaSignal-style editorial HTML template (hyperlinks
+// only, zero raw URLs in HTML, no standalone author names, no brittle static rank/star claims) + plain
+// text fallback, enforces a strict gitofanton.com / github.com / curated-feeds link whitelist, and sends
 // via plain fetch to Resend:
 //   - dry_run=true  -> POST /emails to NEWSLETTER_TEST_TO (owner preview)
 //   - dry_run=false -> POST /broadcasts + POST /broadcasts/{id}/send to RESEND_AUDIENCE_ID
 // Privacy: never log email addresses, API keys, or upstream error bodies (log counts & IDs only).
 import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
+import { gunzipSync } from 'node:zlib'
 import type { AppEntry, AppsData, Platform } from './apps.ts'
-import { d1, d1BulkWrite } from './cf.ts'
+import { d1, d1BulkWrite, kvGet, kvPut } from './cf.ts'
 import { FEEDS, type NewsItem } from './news.ts'
 import {
   DATA_BASE_URL,
@@ -19,12 +21,13 @@ import {
   cardPathFor,
   cleanDescription,
   githubUrlFor,
+  isValidDate,
   pageUrlFor,
   passesHardRules,
   type FetchLike,
   type MetaJson,
 } from './posts.ts'
-import { log, readJson, utcDay } from './util.ts'
+import { daysBetween, gzipJson, log, readJson, utcDay } from './util.ts'
 import type { Item, View } from './write-json.ts'
 
 export const RESEND_API_BASE = 'https://api.resend.com'
@@ -32,6 +35,9 @@ export const NEWSLETTER_FROM = 'Git of Anton <hello@gitofanton.com>'
 export const NEWSLETTER_REPLY_TO = 'gitofanton@gmail.com'
 export const NEWSLETTER_TAGLINE = 'Notable open-source projects, apps & AI news worth watching'
 export const RESEND_UNSUBSCRIBE_PLACEHOLDER = '{{{RESEND_UNSUBSCRIBE_URL}}}'
+export const NEWSLETTER_SENT_KV_KEY = 'newsletter-sent'
+export const REPO_DEDUPE_DAYS = 14
+export const NEWS_DEDUPE_DAYS = 30
 export const PENDING_RETENTION_DAYS = 30
 const PENDING_RETENTION_MS = PENDING_RETENTION_DAYS * 24 * 60 * 60 * 1000
 const MAX_CONFIRM_SENDS = 3
@@ -115,14 +121,89 @@ export type NewsletterContent = {
   starsToday?: number
 }
 
+export type NewsletterSentLog = {
+  repos: Array<{ key: string; date: string }>
+  apps: Array<{ key: string; date: string }>
+  news: Array<{ url: string; date: string }>
+}
+
 export type BuildNewsletterOptions = {
   date: string
   mode?: NewsletterMode
   fetcher?: FetchLike
   dataBaseUrl?: string
+  sentLog?: NewsletterSentLog | null
 }
 
 const normName = (name: string) => name.trim().toLowerCase()
+const normUrl = (url: string) => url.replace(/[?#].*$/, '').replace(/\/+$/, '').toLowerCase()
+
+export function emptySentLog(): NewsletterSentLog {
+  return { repos: [], apps: [], news: [] }
+}
+
+/** Drop expired entries from the daily newsletter dedupe log relative to `date`. */
+export function pruneSentLog(raw: NewsletterSentLog | null | undefined, date: string): NewsletterSentLog {
+  assertValidDate(date)
+  if (!raw) return emptySentLog()
+  const keepEntry = (d: string, maxAge: number) => isValidDate(d) && daysBetween(d, date) <= maxAge
+  return {
+    repos: Array.isArray(raw.repos) ? raw.repos.filter((r) => r?.key && keepEntry(r.date, REPO_DEDUPE_DAYS)) : [],
+    apps: Array.isArray(raw.apps) ? raw.apps.filter((a) => a?.key && keepEntry(a.date, REPO_DEDUPE_DAYS)) : [],
+    news: Array.isArray(raw.news) ? raw.news.filter((n) => n?.url && keepEntry(n.date, NEWS_DEDUPE_DAYS)) : [],
+  }
+}
+
+/** Record items sent in today's issue so consecutive daily digests stay fresh. */
+export function recordSentItems(logState: NewsletterSentLog, content: NewsletterContent): NewsletterSentLog {
+  const pruned = pruneSentLog(logState, content.date)
+  const repoKeys = new Set(pruned.repos.map((r) => r.key))
+  const appKeys = new Set(pruned.apps.map((a) => a.key))
+  const newsUrls = new Set(pruned.news.map((n) => n.url))
+
+  for (const r of [...content.trending, ...content.rising, ...(content.gem ? [content.gem] : [])]) {
+    const k = normName(r.name)
+    if (!repoKeys.has(k)) {
+      repoKeys.add(k)
+      pruned.repos.push({ key: k, date: content.date })
+    }
+  }
+  for (const a of content.apps) {
+    const k = normName(a.name)
+    if (!appKeys.has(k)) {
+      appKeys.add(k)
+      pruned.apps.push({ key: k, date: content.date })
+    }
+  }
+  for (const n of content.news) {
+    const u = normUrl(n.url)
+    if (!newsUrls.has(u)) {
+      newsUrls.add(u)
+      pruned.news.push({ url: u, date: content.date })
+    }
+  }
+  return pruned
+}
+
+export async function loadSentLog(getter: (key: string) => Promise<Buffer | null> = kvGet): Promise<NewsletterSentLog> {
+  const buf = await getter(NEWSLETTER_SENT_KV_KEY)
+  if (!buf) return emptySentLog()
+  const isGzip = buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b
+  const text = (isGzip ? gunzipSync(buf) : buf).toString('utf8')
+  const parsed = JSON.parse(text) as Partial<NewsletterSentLog>
+  return {
+    repos: Array.isArray(parsed.repos) ? parsed.repos : [],
+    apps: Array.isArray(parsed.apps) ? parsed.apps : [],
+    news: Array.isArray(parsed.news) ? parsed.news : [],
+  }
+}
+
+export async function saveSentLog(
+  logState: NewsletterSentLog,
+  putter: (key: string, value: Buffer) => Promise<void> = kvPut,
+): Promise<void> {
+  await putter(NEWSLETTER_SENT_KV_KEY, gzipJson(logState))
+}
 
 export function escapeHtml(s: string): string {
   return s
@@ -178,7 +259,7 @@ export function assertAllowedLinks(
   }
 }
 
-function selectNewsItems(data: NewsData | null, limit = NEWS_LIMIT): NewsletterNewsItem[] {
+function selectNewsItems(data: NewsData | null, limit = NEWS_LIMIT, skipUrls = new Set<string>()): NewsletterNewsItem[] {
   if (!data?.items?.length) return []
   const sourceNames = new Map<string, string>(FEED_NAMES)
   for (const s of data.sources ?? []) {
@@ -194,8 +275,8 @@ function selectNewsItems(data: NewsData | null, limit = NEWS_LIMIT): NewsletterN
     // Only include articles from our curated config/feeds.json hosts (excludes open aggregators like Lobsters).
     if (!isAllowedLink(item.u, false, true)) continue
     if (!FEED_NAMES.has(item.s)) continue
-    const uKey = item.u.replace(/[?#].*$/, '').replace(/\/+$/, '').toLowerCase()
-    if (seenUrls.has(uKey)) continue
+    const uKey = normUrl(item.u)
+    if (seenUrls.has(uKey) || skipUrls.has(uKey)) continue
     const count = perSource.get(item.s) ?? 0
     if (count >= NEWS_PER_SOURCE_LIMIT) continue
     const title = cleanDescription(item.t, 140)
@@ -278,6 +359,7 @@ function selectNewestApps(
   limit: number,
   date: string,
   repoMeta: Map<string, Item>,
+  skipKeys = new Set<string>(),
 ): NewsletterAppItem[] {
   const eligible: NewsletterAppItem[] = []
   const seen = new Set<string>()
@@ -285,7 +367,7 @@ function selectNewestApps(
     const app = apps[i]
     if (!app || typeof app.n !== 'string' || !REPO_NAME_RE.test(app.n)) continue
     const key = normName(app.n)
-    if (seen.has(key)) continue
+    if (seen.has(key) || skipKeys.has(key)) continue
     const meta = repoMeta.get(key)
     const appExt = app as AppEntry & { cr?: string; f?: string }
     if (
@@ -359,7 +441,7 @@ function renderMastheadHtml(date: string): string {
     '<tr><td align="center" style="padding:26px 20px 24px;background:#050505;">',
     `<div style="font:400 10px/1.2 ${FONT_MONO};letter-spacing:0.28em;color:#2b2b2b;margin-bottom:10px;">+ / . / + . * / + . / + * . / +</div>`,
     `<a href="${SITE_URL}/" style="font:700 28px/1.1 ${FONT_SANS};letter-spacing:-0.02em;color:#ffffff;text-decoration:none;">&#9650; Git of Anton</a>`,
-    `<div style="margin-top:8px;font:400 11px/1.2 ${FONT_MONO};letter-spacing:0.16em;text-transform:uppercase;color:#a3a3a3;">Weekly Open-Source &amp; AI Digest &middot; ${escapeHtml(date)}</div>`,
+    `<div style="margin-top:8px;font:400 11px/1.2 ${FONT_MONO};letter-spacing:0.16em;text-transform:uppercase;color:#a3a3a3;">Daily Open-Source &amp; AI Digest &middot; ${escapeHtml(date)}</div>`,
     `<div style="font:400 10px/1.2 ${FONT_MONO};letter-spacing:0.28em;color:#2b2b2b;margin-top:10px;">. * / + . / + * . / + . / + * / .</div>`,
     '</td></tr></table>',
   ].join('')
@@ -567,7 +649,7 @@ function renderNewsLineText(item: NewsletterNewsItem): string {
 }
 
 /**
- * Fetch public data from gitofanton.com/data and build the weekly newsletter (subject, HTML, text).
+ * Fetch public data from gitofanton.com/data and build the daily newsletter (subject, HTML, text).
  * Throws if trending data has no eligible items or if any output link violates the domain whitelist.
  */
 export async function buildNewsletter(opts: BuildNewsletterOptions): Promise<NewsletterContent> {
@@ -575,18 +657,28 @@ export async function buildNewsletter(opts: BuildNewsletterOptions): Promise<New
   const mode: NewsletterMode = opts.mode ?? 'broadcast'
   const fetcher: FetchLike = opts.fetcher ?? ((input, init) => fetch(input, init))
   const dataBase = (opts.dataBaseUrl ?? DATA_BASE_URL).replace(/\/+$/, '')
+  const prunedLog = pruneSentLog(opts.sentLog, date)
+  const recentRepos = new Set(prunedLog.repos.map((r) => r.key))
+  const recentApps = new Set(prunedLog.apps.map((a) => a.key))
+  const recentNews = new Set(prunedLog.news.map((n) => n.url))
 
   const [meta, trendingView, risingView, gemsView, appsData, newsData] = await Promise.all([
     fetchOptionalJson<MetaJson>(fetcher, `${dataBase}/meta.json`),
-    fetchJson<View>(fetcher, `${dataBase}/lists/trending/week/all.json`),
+    fetchJson<View>(fetcher, `${dataBase}/lists/trending/today/all.json`),
     fetchJson<View>(fetcher, `${dataBase}/lists/rising/all.json`),
     fetchJson<View>(fetcher, `${dataBase}/lists/gems/all.json`),
     fetchOptionalJson<AppsData>(fetcher, `${dataBase}/apps.json`),
     fetchOptionalJson<NewsData>(fetcher, `${dataBase}/news.json`),
   ])
 
-  const usedRepos = new Set<string>()
-  const trending = selectRepos(trendingView.items, TRENDING_LIMIT, date, usedRepos, '/trending/', true)
+  const usedRepos = new Set<string>(recentRepos)
+  let trending = selectRepos(trendingView.items, TRENDING_LIMIT, date, usedRepos, '/trending/', true)
+  if (trending.length === 0) {
+    // Fallback only if every eligible repo in the today window was sent within REPO_DEDUPE_DAYS.
+    const fallbackUsed = new Set<string>()
+    trending = selectRepos(trendingView.items, TRENDING_LIMIT, date, fallbackUsed, '/trending/', true)
+    for (const r of trending) usedRepos.add(normName(r.name))
+  }
   if (trending.length === 0) {
     throw new Error(`No eligible trending repos found for newsletter (${date})`)
   }
@@ -600,13 +692,16 @@ export async function buildNewsletter(opts: BuildNewsletterOptions): Promise<New
       if (!repoMeta.has(k)) repoMeta.set(k, it)
     }
   }
-  const apps = appsData?.apps ? selectNewestApps(appsData.apps, APPS_LIMIT, date, repoMeta) : []
-  const news = selectNewsItems(newsData, NEWS_LIMIT)
+  let apps = appsData?.apps ? selectNewestApps(appsData.apps, APPS_LIMIT, date, repoMeta, recentApps) : []
+  if (apps.length === 0 && appsData?.apps?.length) {
+    apps = selectNewestApps(appsData.apps, APPS_LIMIT, date, repoMeta)
+  }
+  const news = selectNewsItems(newsData, NEWS_LIMIT, recentNews)
 
   const starsToday = typeof meta?.starsToday === 'number' && Number.isFinite(meta.starsToday) && meta.starsToday > 0 ? meta.starsToday : undefined
   const top = trending[0]
   const topTitle = repoDisplayTitle(top.name)
-  const rawSubject = `Git of Anton Weekly: ${topTitle}, open-source picks & AI news (${date})`
+  const rawSubject = `Git of Anton Daily: ${topTitle}, open-source picks & AI news (${date})`
   const subject = rawSubject.replace(/[\r\n]+/g, ' ').trim()
   const previewText = `${NEWSLETTER_TAGLINE}: featuring ${topTitle}${gem ? `, ${repoDisplayTitle(gem.name)}` : ''}, and fresh AI & engineering reads.`
 
@@ -631,7 +726,7 @@ export async function buildNewsletter(opts: BuildNewsletterOptions): Promise<New
   ].join('')
 
   const introBoxHtml = renderBoxHtml(
-    `<p style="margin:0 0 12px;font:700 16px/1.3 ${FONT_SANS};color:${INK};">This week in open source,</p>${introParagraphs}`,
+    `<p style="margin:0 0 12px;font:700 16px/1.3 ${FONT_SANS};color:${INK};">Today in open source,</p>${introParagraphs}`,
   )
 
   const summaryBoxHtml = renderSummaryBoxHtml(readTime, trending, gem, news, rising, apps)
@@ -670,7 +765,7 @@ export async function buildNewsletter(opts: BuildNewsletterOptions): Promise<New
   ].join('\n')
 
   const textParts: string[] = [
-    `GIT OF ANTON WEEKLY (${date})`,
+    `GIT OF ANTON DAILY (${date})`,
     NEWSLETTER_TAGLINE,
     '',
     'FEATURED PROJECTS',
@@ -801,7 +896,7 @@ export async function sendBroadcast(opts: SendBroadcastOptions): Promise<{ id: s
       segment_id: segmentId,
       from: NEWSLETTER_FROM,
       reply_to: [NEWSLETTER_REPLY_TO],
-      name: `Git of Anton Weekly — ${opts.content.date}`,
+      name: `Git of Anton Daily — ${opts.content.date}`,
       subject: opts.content.subject,
       preview_text: opts.content.previewText,
       html: opts.content.html,
@@ -1106,7 +1201,19 @@ async function main() {
   const dryRun = args['send-broadcast'] ? false : args['dry-run'] ? true : dryRunEnv !== 'false' && dryRunEnv !== '0'
   const mode: NewsletterMode = dryRun ? 'dry-run' : 'broadcast'
 
-  const content = await buildNewsletter({ date: dateInput, mode })
+  const hasKv = Boolean(process.env.CLOUDFLARE_API_TOKEN && process.env.CLOUDFLARE_ACCOUNT_ID && process.env.KV_NAMESPACE_ID)
+  let sentLog: NewsletterSentLog | null = null
+  if (hasKv) {
+    try {
+      sentLog = await loadSentLog()
+    } catch (e) {
+      log('newsletter: could not read sent log from KV, continuing without dedupe', {
+        error: e instanceof Error ? e.message : String(e),
+      })
+    }
+  }
+
+  const content = await buildNewsletter({ date: dateInput, mode, sentLog })
 
   if (dryRun) {
     const testTo = process.env.NEWSLETTER_TEST_TO?.trim() ?? ''
@@ -1119,11 +1226,22 @@ async function main() {
       rising: content.rising.length,
       gems: content.gem ? 1 : 0,
       apps: content.apps.length,
+      news: content.news.length,
     })
     return
   }
 
   const { id } = await sendBroadcast({ apiKey, segmentId, content })
+  if (hasKv) {
+    try {
+      const updated = recordSentItems(sentLog ?? emptySentLog(), content)
+      await saveSentLog(updated)
+    } catch (e) {
+      log('newsletter: broadcast sent but failed to save sent log to KV', {
+        error: e instanceof Error ? e.message : String(e),
+      })
+    }
+  }
   log('newsletter sent', {
     mode,
     date: content.date,
@@ -1132,6 +1250,7 @@ async function main() {
     rising: content.rising.length,
     gems: content.gem ? 1 : 0,
     apps: content.apps.length,
+    news: content.news.length,
   })
 }
 

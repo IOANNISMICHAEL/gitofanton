@@ -368,12 +368,12 @@ export function SubscribeForm({ variant = "footer" }: { variant?: "footer" | "st
     <div id={variant === "footer" ? "subscribe" : undefined} className={variant === "strip" ? "mx-auto w-full max-w-2xl" : "max-w-sm"}>
       {variant === "strip" ? (
         <div className="mb-4 text-center">
-          <h2 className="font-display text-2xl text-foreground text-glow sm:text-3xl">Get the weekly email</h2>
+          <h2 className="font-display text-2xl text-foreground text-glow sm:text-3xl">Get the daily email</h2>
           <p className="mt-1 text-sm text-muted-foreground">The fastest-rising open-source tools, with numbers. Every Saturday. Free, one click to leave.</p>
         </div>
       ) : (
         <>
-          <h3 className="text-sm font-medium text-foreground mb-2">Weekly email</h3>
+          <h3 className="text-sm font-medium text-foreground mb-2">Daily email</h3>
           <p className="text-sm text-muted-foreground mb-4">The week&apos;s fastest-rising projects. No spam, unsubscribe any time.</p>
         </>
       )}
@@ -428,7 +428,7 @@ export function SubscribeForm({ variant = "footer" }: { variant?: "footer" | "st
                   type="submit"
                   disabled={!mounted}
                   aria-disabled={isBusy}
-                  aria-label={isBusy ? "Sending" : "Subscribe to the weekly email"}
+                  aria-label={isBusy ? "Sending" : "Subscribe to the daily email"}
                   className={`grid h-11 w-11 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground shadow-[var(--glow)] transition-transform duration-200 hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background motion-reduce:transition-none ${isBusy ? "opacity-60" : ""}`}
                 >
                   <ArrowRight className={isBusy ? "h-5 w-5 animate-pulse" : "h-5 w-5"} />

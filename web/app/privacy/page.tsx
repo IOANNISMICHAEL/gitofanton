@@ -14,11 +14,11 @@ export default function PrivacyPage() {
         <h1 className="font-display text-4xl text-foreground">Privacy</h1>
         <h2 className="text-lg font-medium text-foreground">Email signups</h2>
         <p>
-          The weekly email uses double opt-in. When you sign up, we store your email address, the time you signed
+          The daily email uses double opt-in. When you sign up, we store your email address, the time you signed
           up, the page you signed up on, your subscription status, a hashed confirmation token, a confirmation send
           count, and (once confirmed) the confirmation time. We send a confirmation email with a link that expires
           after 48 hours; opening it shows a confirmation button so automated link scanners do not confirm on your
-          behalf. No weekly email is sent until you confirm.
+          behalf. No daily email is sent until you confirm.
         </p>
         <p>
           Our lawful basis for processing your email address is your consent. Your address is stored in{" "}
@@ -34,7 +34,7 @@ export default function PrivacyPage() {
           and never sell or share it with anyone else.
         </p>
         <p>
-          Confirmed addresses are kept until you unsubscribe. Every weekly email includes a one-click unsubscribe
+          Confirmed addresses are kept until you unsubscribe. Every daily email includes a one-click unsubscribe
           link; unsubscribing marks your address as unsubscribed in Resend and in D1 so you receive no further
           emails. Unsubscribed addresses are kept (including if you start signing up again without confirming) so
           we honor your unsubscribe; addresses that have never been confirmed are deleted after 30 days.

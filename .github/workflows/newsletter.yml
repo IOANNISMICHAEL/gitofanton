@@ -1,13 +1,13 @@
 name: newsletter
 
-# Phase 6 weekly email roundup via Resend.
-# Scheduled Saturday runs send a live Broadcast ONLY when repo variable NEWSLETTER_LIVE == 'true';
+# Phase 6 daily email digest via Resend.
+# Scheduled daily runs send a live Broadcast ONLY when repo variable NEWSLETTER_LIVE == 'true';
 # otherwise they run a dry-run preview to NEWSLETTER_TEST_TO.
 # Manual workflow_dispatch runs default to dry_run=true (sends only to NEWSLETTER_TEST_TO).
 on:
   schedule:
-    # Weekly every Saturday at 08:00 UTC.
-    - cron: '0 8 * * 6'
+    # Daily at 13:17 UTC (off the top of the hour so GitHub does not drop it).
+    - cron: '17 13 * * *'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -54,11 +54,14 @@ jobs:
           RESEND_AUDIENCE_ID: ${{ vars.RESEND_AUDIENCE_ID || secrets.RESEND_AUDIENCE_ID }}
         run: node pipeline/src/newsletter.ts --sync-only
 
-      - name: Build and send weekly newsletter
+      - name: Build and send daily newsletter
         env:
           DRY_RUN: ${{ github.event_name == 'schedule' && vars.NEWSLETTER_LIVE == 'true' && 'false' || github.event_name == 'schedule' && 'true' || inputs.dry_run }}
           NEWSLETTER_DATE: ${{ inputs.date }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           RESEND_AUDIENCE_ID: ${{ vars.RESEND_AUDIENCE_ID || secrets.RESEND_AUDIENCE_ID }}
           NEWSLETTER_TEST_TO: ${{ secrets.NEWSLETTER_TEST_TO }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          KV_NAMESPACE_ID: b35469b49bd34a39bd0503d95b7fe52c
         run: node pipeline/src/newsletter.ts
