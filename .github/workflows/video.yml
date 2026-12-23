@@ -62,7 +62,7 @@ jobs:
       - name: Install video packages
         run: |
           pnpm --dir video install --frozen-lockfile
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg python3-numpy python3-scipy
       - name: Cache Chrome Headless Shell
         uses: actions/cache@v4
         with:

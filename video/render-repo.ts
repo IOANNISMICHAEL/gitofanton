@@ -7,13 +7,14 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bundle } from '@remotion/bundler'
 import { ensureBrowser, renderMedia, renderStill, selectComposition } from '@remotion/renderer'
+import { buildMasterAudio } from './audio-mix.ts'
 import { captureRepoPage } from './capture.ts'
 import { loadSpeaker } from './narrate.ts'
 import {
   COVER_COMPOSITION_ID,
+  REPO_BGM,
   REPO_COMPOSITION_ID,
   REPO_FPS,
-  REPO_MUSIC,
   REPO_VOICE,
   repoScripts,
   repoTotalFrames,
@@ -80,12 +81,23 @@ try {
   const browser = await ensureBrowser()
   if (!('path' in browser)) throw new Error(`No headless browser (${browser.type})`)
 
+  let stagedImageFile: string | undefined
+  if (coverImagePath) {
+    const ext = detectImageExt(readFileSync(coverImagePath))
+    stagedImageFile = `cover.${ext}`
+    copyFileSync(coverImagePath, join(publicDir, stagedImageFile))
+  }
+
   let videoInputProps: RepoVideoProps | undefined
   let seconds = 0
   let music = ''
   if (outPath) {
     const size = await captureRepoPage({ chrome: browser.path, repo: input.name, out: join(publicDir, 'page.png') })
-    const spec: RepoVideoSpec = { ...input, page: { file: 'page.png', ...size } }
+    const spec: RepoVideoSpec = {
+      ...input,
+      page: { file: 'page.png', ...size },
+      ...(stagedImageFile ? { heroImage: stagedImageFile } : {}),
+    }
 
     // Unlike the old posts, a video without its voice is useless here: any failure or timeout stops the render.
     const voice = await withTimeout(
@@ -104,19 +116,22 @@ try {
     seconds = repoTotalFrames(voice) / REPO_FPS
     if (seconds > MAX_SECONDS) throw new Error(`Video would be ${seconds.toFixed(0)} s; the limit is ${MAX_SECONDS} s. Shorten the script.`)
 
-    music = REPO_MUSIC[input.slot]
+    music = REPO_BGM[input.slot] ?? ''
     if (!music) throw new Error(`No music for slot ${input.slot}`)
-    copyFileSync(join(here, 'assets/music', music), join(publicDir, music))
-    videoInputProps = { spec, voice, musicFile: music }
+    const masterFile = buildMasterAudio({
+      audioScriptsDir: join(here, 'audio'),
+      publicDir,
+      voice,
+      slot: input.slot,
+      totalDurationSec: seconds,
+    })
+    videoInputProps = { spec, voice, musicFile: masterFile, masteredAudio: true }
   }
 
   let coverProps: RepoCoverProps | undefined
-  if (coverPath && coverImagePath) {
-    const ext = detectImageExt(readFileSync(coverImagePath))
-    const imageFile = `cover.${ext}`
-    copyFileSync(coverImagePath, join(publicDir, imageFile))
+  if (coverPath && stagedImageFile) {
     const tagline = input.tags?.length ? input.tags.join('  ·  ') : input.hook?.caption ?? ''
-    coverProps = { name: input.name, tool: input.tool, tagline, imageFile }
+    coverProps = { name: input.name, tool: input.tool, tagline, imageFile: stagedImageFile }
   }
 
   const chromiumOptions = { enableMultiProcessOnLinux: true }

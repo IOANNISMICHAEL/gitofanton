@@ -18,7 +18,14 @@ export type RepoVideoSpec = {
   tool: string
   stars: number
   gain: number
-  /** Long screenshot of the real GitHub page, staged in the publicDir; it scrolls behind the whole explanation. */
+  /** Optional factual metadata from picks for Bento Keynote cards. */
+  language?: string | null
+  category?: string
+  topics?: string[]
+  description?: string | null
+  /** Optional full-color hero image (README product image or GitHub OG), staged in the publicDir. */
+  heroImage?: string
+  /** Long screenshot of the real GitHub page, staged in the publicDir. */
   page: { file: string; width: number; height: number }
   /** Short tags, e.g. platform, licence. */
   tags: string[]
@@ -32,6 +39,8 @@ export type RepoVideoProps = {
   /** Voiceover per scene (hook, scenes, outro): file in the publicDir and its length. */
   voice: { file?: string; durationSec: number }[]
   musicFile?: string
+  /** When true, `musicFile` already contains the mastered voice + BGM + SFX mix (-14 LUFS). */
+  masteredAudio?: boolean
 }
 
 export type RepoCoverProps = {
@@ -75,7 +84,10 @@ export const repoScripts = (spec: RepoVideoSpec): string[] => [
 /** Warm, natural male voice at normal pace. */
 export const REPO_VOICE = { voice: 'am_michael', speed: 1.02 } as const
 
-/** Techno beds, one per daily slot, so the day's two videos never sound the same. */
+/** Procedural BGM beds (MIT, explainer-video synth_audio.py), one per daily slot. */
+export const REPO_BGM: Record<number, 'editorial_pulse' | 'cyber_grid'> = { 1: 'editorial_pulse', 2: 'cyber_grid' }
+
+/** Legacy music map kept for backwards compatibility. */
 export const REPO_MUSIC: Record<number, string> = { 1: 'techno-126.mp3', 2: 'techno-132.mp3' }
 
 /** Music level at a frame: full between sentences, about 7 dB lower while the voice speaks. */
