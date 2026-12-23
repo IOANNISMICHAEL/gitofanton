@@ -25,7 +25,8 @@ export function readToolView(list: ListId, sort: ToolSortId = "trending", catego
 }
 
 export type NewsItem = { t: string; u: string; d: string; s: string };
-export type News = { sources: { id: string; name: string }[]; total: number; items: NewsItem[] };
+export type NewsSource = { id: string; name: string; category?: string };
+export type News = { sources: NewsSource[]; total: number; items: NewsItem[] };
 export const readNews = () => readJson<News>("news.json");
 
 export const readRadar = (category: string) => readJson<Radar>(`radar/${category}.json`);

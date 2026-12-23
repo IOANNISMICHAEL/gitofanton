@@ -147,6 +147,25 @@ function baseFixtures() {
     '/lists/rising/all.json': rising,
     '/lists/gems/all.json': gems,
     '/apps.json': apps,
+    '/news.json': {
+      sources: [
+        { id: 'openai', name: 'OpenAI News', category: 'ai-labs' },
+        { id: 'deepmind', name: 'Google DeepMind', category: 'ai-labs' },
+        { id: 'github', name: 'GitHub Blog', category: 'engineering' },
+        { id: 'lobsters', name: 'Lobsters', category: 'community' },
+      ],
+      total: 6,
+      items: [
+        // 3 from OpenAI -> cap of 2 per source must drop the 3rd
+        { t: 'OpenAI Story One', u: 'https://openai.com/index/one', d: '2026-12-26T08:00:00Z', s: 'openai' },
+        { t: 'OpenAI Story Two', u: 'https://openai.com/index/two', d: '2026-12-26T07:00:00Z', s: 'openai' },
+        { t: 'OpenAI Story Three', u: 'https://openai.com/index/three', d: '2026-12-26T06:00:00Z', s: 'openai' },
+        { t: 'DeepMind Science Release', u: 'https://deepmind.google/blog/science/', d: '2026-12-25T12:00:00Z', s: 'deepmind' },
+        { t: 'GitHub Engineering Update', u: 'https://blog.github.com/2026-12-24-update/', d: '2026-12-24T10:00:00Z', s: 'github' },
+        // Untrusted third-party host from open aggregator -> MUST be excluded from newsletter
+        { t: 'Random Aggregator Link', u: 'https://evil.example/post', d: '2026-12-26T09:00:00Z', s: 'lobsters' },
+      ],
+    },
   }
 }
 
@@ -173,15 +192,31 @@ test('buildNewsletter enforces eligibility (no flagged, no <30d), deduplicates, 
   )
 
   // Flagged and <30d repos never appear anywhere in subject/HTML/text
-  for (const forbidden of ['bad/flagged-repo', 'bad/too-new', 'bad/rising-flagged', 'bad/new-gem']) {
+  for (const forbidden of ['bad/flagged-repo', 'bad/too-new', 'bad/rising-flagged', 'bad/new-gem', 'Simon Willison', 'OpenAI Story Three', 'evil.example']) {
     assert.ok(!nl.html.includes(forbidden), `HTML should not contain ${forbidden}`)
     assert.ok(!nl.text.includes(forbidden), `text should not contain ${forbidden}`)
   }
 
+  // News diversity (max 2 per source) & curated hosts only
+  assert.deepEqual(
+    nl.news.map((n) => n.title),
+    ['OpenAI Story One', 'OpenAI Story Two', 'DeepMind Science Release', 'GitHub Engineering Update'],
+  )
+
+  // Repo-first AlphaSignal-style HTML template: no raw https:// URLs in visible HTML text, clean hyperlinks, no standalone author
+  const visibleHtmlText = nl.html
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+  assert.ok(!/https?:\/\//i.test(visibleHtmlText), `HTML visible text must not expose raw URLs: ${visibleHtmlText.match(/https?:\/\/\S+/i)?.[0]}`)
+  assert.ok(nl.html.includes('Summary'), 'HTML must include AlphaSignal-style Summary box')
+  assert.ok(nl.html.includes('Signals &amp; News'), 'HTML must include Signals & News box')
+  assert.ok(nl.html.includes('Resources'), 'HTML must include Resources box')
+  assert.ok(nl.html.includes('https://gitofanton.com/og/repo/acme/alpha.png'), 'HTML must embed OG preview chart for #1 repo')
+  assert.ok(!visibleHtmlText.includes('acme/alpha'), 'HTML visible text should display standalone repo title, not owner/repo author prefix')
+
   // Repo-first tagline & numbers
-  assert.ok(nl.html.includes(NEWSLETTER_TAGLINE))
   assert.ok(nl.text.includes(NEWSLETTER_TAGLINE))
-  assert.ok(nl.subject.includes('acme/alpha'))
+  assert.ok(nl.subject.includes('alpha'))
   assert.ok(nl.subject.includes('+2,400 stars'))
 
   // Untrusted description sanitization & HTML escaping
@@ -204,11 +239,11 @@ test('buildNewsletter enforces eligibility (no flagged, no <30d), deduplicates, 
   const links = extractLinks(nl.html, nl.text)
   assert.ok(links.length >= 10)
   for (const link of links) {
-    assert.equal(isAllowedLink(link, true), true, `unexpected link: ${link}`)
+    assert.equal(isAllowedLink(link, true, true), true, `unexpected link: ${link}`)
   }
 })
 
-test('buildNewsletter dry-run mode omits broadcast placeholder and allows only gitofanton.com + github.com links', async () => {
+test('buildNewsletter dry-run mode omits broadcast placeholder and allows only gitofanton.com + github.com + curated news hosts', async () => {
   const nl = await buildNewsletter({
     date: DATE,
     mode: 'dry-run',
@@ -217,7 +252,7 @@ test('buildNewsletter dry-run mode omits broadcast placeholder and allows only g
   assert.ok(!nl.html.includes(RESEND_UNSUBSCRIBE_PLACEHOLDER))
   assert.ok(!nl.text.includes(RESEND_UNSUBSCRIBE_PLACEHOLDER))
   assert.ok(nl.html.includes('Dry-run preview'))
-  assertAllowedLinks(nl.html, nl.text, false)
+  assertAllowedLinks(nl.html, nl.text, false, true)
 })
 
 test('link whitelist rejects external domains, javascript: URLs, and non-https links', () => {

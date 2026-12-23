@@ -1,9 +1,22 @@
 {
   "feeds": [
-    { "id": "simonwillison", "name": "Simon Willison", "url": "https://simonwillison.net/atom/everything/" },
-    { "id": "latentspace", "name": "Latent Space", "url": "https://www.latent.space/feed" },
-    { "id": "huggingface", "name": "Hugging Face", "url": "https://huggingface.co/blog/feed.xml" },
-    { "id": "openai", "name": "OpenAI News", "url": "https://openai.com/news/rss.xml" },
-    { "id": "pragmatic", "name": "The Pragmatic Engineer", "url": "https://newsletter.pragmaticengineer.com/feed" }
+    { "id": "openai", "name": "OpenAI News", "category": "ai-labs", "url": "https://openai.com/news/rss.xml", "hosts": ["openai.com"] },
+    { "id": "deepmind", "name": "Google DeepMind", "category": "ai-labs", "url": "https://deepmind.google/blog/rss.xml", "hosts": ["deepmind.google"] },
+    { "id": "google-ai", "name": "Google AI", "category": "ai-labs", "url": "https://blog.google/technology/ai/rss/", "hosts": ["blog.google"] },
+    { "id": "huggingface", "name": "Hugging Face", "category": "ai-labs", "url": "https://huggingface.co/blog/feed.xml", "hosts": ["huggingface.co"] },
+    { "id": "nvidia-dev", "name": "NVIDIA Developer", "category": "ai-labs", "url": "https://developer.nvidia.com/blog/feed/", "hosts": ["developer.nvidia.com"] },
+    { "id": "pytorch", "name": "PyTorch Blog", "category": "ai-labs", "url": "https://pytorch.org/blog/feed/", "hosts": ["pytorch.org"] },
+    { "id": "github", "name": "GitHub Blog", "category": "engineering", "url": "https://github.blog/feed/", "hosts": ["github.blog", "blog.github.com"] },
+    { "id": "github-changelog", "name": "GitHub Changelog", "category": "engineering", "url": "https://github.blog/changelog/feed/", "hosts": ["github.blog", "blog.github.com"] },
+    { "id": "cloudflare", "name": "Cloudflare Blog", "category": "engineering", "url": "https://blog.cloudflare.com/rss/", "hosts": ["blog.cloudflare.com"] },
+    { "id": "vercel", "name": "Vercel Blog", "category": "engineering", "url": "https://vercel.com/atom", "hosts": ["vercel.com"] },
+    { "id": "pragmatic", "name": "The Pragmatic Engineer", "category": "engineering", "url": "https://newsletter.pragmaticengineer.com/feed", "hosts": ["newsletter.pragmaticengineer.com"] },
+    { "id": "latentspace", "name": "Latent Space", "category": "media", "url": "https://www.latent.space/feed", "hosts": ["latent.space", "www.latent.space"] },
+    { "id": "techcrunch-ai", "name": "TechCrunch AI", "category": "media", "url": "https://techcrunch.com/category/artificial-intelligence/feed/", "hosts": ["techcrunch.com"] },
+    { "id": "theverge-ai", "name": "The Verge AI", "category": "media", "url": "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml", "hosts": ["www.theverge.com"] },
+    { "id": "mit-tr", "name": "MIT Tech Review", "category": "media", "url": "https://www.technologyreview.com/feed/", "hosts": ["www.technologyreview.com"] },
+    { "id": "infoq-ai", "name": "InfoQ AI & ML", "category": "media", "url": "https://feed.infoq.com/ai-ml-data-eng/news/", "hosts": ["www.infoq.com"] },
+    { "id": "arstechnica", "name": "Ars Technica", "category": "media", "url": "https://feeds.arstechnica.com/arstechnica/technology-lab", "hosts": ["arstechnica.com"] },
+    { "id": "lobsters", "name": "Lobsters", "category": "community", "url": "https://lobste.rs/rss" }
   ]
 }

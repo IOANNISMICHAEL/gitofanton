@@ -488,8 +488,8 @@ async function sendConfirmEmail(apiKey: string, email: string, token: string, ve
     '<p style="margin:0 0 8px;font-size:12px;letter-spacing:0.12em;text-transform:uppercase;color:#9ca3af;">Git of Anton</p>',
     '<h1 style="margin:0 0 14px;font-size:24px;line-height:1.2;color:#f4f5f7;">Confirm your weekly email</h1>',
     '<p style="margin:0 0 20px;color:#d1d5db;">Click the button below to confirm your subscription to the Git of Anton weekly roundup of open-source projects taking off on GitHub.</p>',
-    `<p style="margin:0 0 20px;"><a href="${escapeHtml(confirmUrl)}" style="display:inline-block;padding:10px 18px;border-radius:6px;background:#f4f5f7;color:#08090c;font-weight:600;text-decoration:none;">Confirm subscription</a></p>`,
-    `<p style="margin:0 0 16px;font-size:13px;color:#9ca3af;">Or open this link: <a href="${escapeHtml(confirmUrl)}" style="color:#d1d5db;word-break:break-all;">${escapeHtml(confirmUrl)}</a></p>`,
+    `<p style="margin:0 0 20px;"><a href="${escapeHtml(confirmUrl)}" style="display:inline-block;padding:12px 22px;border-radius:8px;background:#f4f5f7;color:#08090c;font-weight:600;font-size:14px;text-decoration:none;">Confirm subscription</a></p>`,
+    `<p style="margin:0 0 16px;font-size:13px;color:#9ca3af;">Button not working? Click to <a href="${escapeHtml(confirmUrl)}" style="color:#e5e7eb;text-decoration:underline;">confirm your subscription</a>.</p>`,
     '<p style="margin:0;font-size:12px;color:#9ca3af;">This link expires in 48 hours. If you did not request this, you can safely ignore this email and nothing will be sent.</p>',
     '</div></body></html>',
   ].join('')
