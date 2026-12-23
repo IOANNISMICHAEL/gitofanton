@@ -214,10 +214,12 @@ test('buildNewsletter enforces eligibility (no flagged, no <30d), deduplicates, 
   assert.ok(nl.html.includes('https://gitofanton.com/og/repo/acme/alpha.png'), 'HTML must embed OG preview chart for #1 repo')
   assert.ok(!visibleHtmlText.includes('acme/alpha'), 'HTML visible text should display standalone repo title, not owner/repo author prefix')
 
-  // Repo-first tagline & numbers
+  // No brittle rank or static "leads GitHub" / exact star-count claims in the email copy
+  assert.ok(!/leads this week|#1\b|#2\b|\+2,400|15,200 stars|42,850/i.test(visibleHtmlText), 'HTML should avoid static verifiable rank/star claims')
+  assert.ok(!/leads this week|#1\b|#2\b|\+2,400|15,200 stars|42,850/i.test(nl.text), 'text should avoid static verifiable rank/star claims')
+  assert.ok(!/\+2,400/.test(nl.subject), 'subject should avoid static star delta claims')
   assert.ok(nl.text.includes(NEWSLETTER_TAGLINE))
   assert.ok(nl.subject.includes('alpha'))
-  assert.ok(nl.subject.includes('+2,400 stars'))
 
   // Untrusted description sanitization & HTML escaping
   assert.ok(!nl.html.includes('<script>'), 'script tag must be escaped')

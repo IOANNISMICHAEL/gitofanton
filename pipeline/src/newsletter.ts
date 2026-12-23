@@ -30,7 +30,7 @@ import type { Item, View } from './write-json.ts'
 export const RESEND_API_BASE = 'https://api.resend.com'
 export const NEWSLETTER_FROM = 'Git of Anton <hello@gitofanton.com>'
 export const NEWSLETTER_REPLY_TO = 'gitofanton@gmail.com'
-export const NEWSLETTER_TAGLINE = 'The open-source tools, news & resources taking off this week'
+export const NEWSLETTER_TAGLINE = 'Notable open-source projects, apps & AI news worth watching'
 export const RESEND_UNSUBSCRIBE_PLACEHOLDER = '{{{RESEND_UNSUBSCRIBE_URL}}}'
 export const PENDING_RETENTION_DAYS = 30
 const PENDING_RETENTION_MS = PENDING_RETENTION_DAYS * 24 * 60 * 60 * 1000
@@ -123,7 +123,6 @@ export type BuildNewsletterOptions = {
 }
 
 const normName = (name: string) => name.trim().toLowerCase()
-const fmtNum = (n: number) => Math.round(n).toLocaleString('en-US')
 
 export function escapeHtml(s: string): string {
   return s
@@ -400,16 +399,16 @@ function renderSummaryBoxHtml(
     `<p style="margin:0;padding-bottom:12px;border-bottom:1px solid ${RULE};font:400 14px/1.4 ${FONT_SANS};color:${INK};">Read time: ${escapeHtml(readTime)}</p>`,
   ]
 
-  parts.push(`<div style="margin-top:14px;">${renderSummarySubheadHtml('Top Repos', true)}`)
+  parts.push(`<div style="margin-top:14px;">${renderSummarySubheadHtml('Featured Repos', true)}`)
   for (const item of trending.slice(0, 3)) {
     const title = repoDisplayTitle(item.name)
     parts.push(
-      `<p style="margin:0 0 8px;font:400 15px/1.45 ${FONT_SANS};color:${INK};">&#9656; <a href="${escapeHtml(item.pageUrl)}" style="color:${ACCENT};text-decoration:none;font-weight:600;">${escapeHtml(title)}</a> gained <strong style="color:${INK};">+${fmtNum(item.gain)} stars</strong> this week${item.language ? ` (${escapeHtml(item.language)})` : ''}</p>`,
+      `<p style="margin:0 0 8px;font:400 15px/1.45 ${FONT_SANS};color:${INK};">&#9656; <a href="${escapeHtml(item.pageUrl)}" style="color:${ACCENT};text-decoration:none;font-weight:600;">${escapeHtml(title)}</a>${item.language ? ` — ${escapeHtml(item.language)} project` : ' — open-source project'} gaining momentum</p>`,
     )
   }
   if (gem) {
     parts.push(
-      `<p style="margin:0 0 4px;font:400 15px/1.45 ${FONT_SANS};color:${INK};">&#9656; Hidden gem: <a href="${escapeHtml(gem.pageUrl)}" style="color:${ACCENT};text-decoration:none;font-weight:600;">${escapeHtml(repoDisplayTitle(gem.name))}</a> (+${fmtNum(gem.gain)} stars)</p>`,
+      `<p style="margin:0 0 4px;font:400 15px/1.45 ${FONT_SANS};color:${INK};">&#9656; Hidden gem: <a href="${escapeHtml(gem.pageUrl)}" style="color:${ACCENT};text-decoration:none;font-weight:600;">${escapeHtml(repoDisplayTitle(gem.name))}</a></p>`,
     )
   }
   parts.push('</div>')
@@ -429,7 +428,7 @@ function renderSummaryBoxHtml(
     let n = 1
     for (const item of [...rising.slice(0, 2), ...trending.slice(3, 5)]) {
       parts.push(
-        `<p style="margin:0 0 6px;font:400 14px/1.45 ${FONT_SANS};color:${INK};">${n}. <a href="${escapeHtml(item.pageUrl)}" style="color:${ACCENT};text-decoration:none;font-weight:500;">${escapeHtml(repoDisplayTitle(item.name))}</a> — ${fmtNum(item.stars)} stars (+${fmtNum(item.gain)}/wk)</p>`,
+        `<p style="margin:0 0 6px;font:400 14px/1.45 ${FONT_SANS};color:${INK};">${n}. <a href="${escapeHtml(item.pageUrl)}" style="color:${ACCENT};text-decoration:none;font-weight:500;">${escapeHtml(repoDisplayTitle(item.name))}</a> — rising open-source tool${item.language ? ` (${escapeHtml(item.language)})` : ''}</p>`,
       )
       n++
     }
@@ -448,12 +447,12 @@ function renderSummaryBoxHtml(
 function renderFeaturedRepoBoxHtml(label: string, item: NewsletterRepoItem): string {
   const title = repoDisplayTitle(item.name)
   const metaBits = [
-    `&#9650; ${fmtNum(item.stars)} Stars`,
-    `+${fmtNum(item.gain)} this week`,
+    'Open-source project',
     ...(item.language ? [escapeHtml(item.language)] : []),
+    'Gaining attention this week',
   ].join(' &middot; ')
   const imgHtml = item.ogImageUrl
-    ? `<div style="margin:14px 0 16px;"><a href="${escapeHtml(item.pageUrl)}" style="text-decoration:none;"><img src="${escapeHtml(item.ogImageUrl)}" alt="${escapeHtml(title)} star chart" width="550" style="display:block;width:100%;max-width:550px;height:auto;border:1px solid ${RULE};"></a></div>`
+    ? `<div style="margin:14px 0 16px;"><a href="${escapeHtml(item.pageUrl)}" style="text-decoration:none;"><img src="${escapeHtml(item.ogImageUrl)}" alt="${escapeHtml(title)} preview" width="550" style="display:block;width:100%;max-width:550px;height:auto;border:1px solid ${RULE};"></a></div>`
     : ''
   const desc = item.description
     ? `<p style="margin:0 0 18px;font:400 15px/1.6 ${FONT_SANS};color:${INK};">${escapeHtml(item.description)}</p>`
@@ -466,7 +465,7 @@ function renderFeaturedRepoBoxHtml(label: string, item: NewsletterRepoItem): str
       imgHtml,
       desc,
       `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 auto;border-collapse:collapse;"><tr>`,
-      `<td align="center">${renderCtaButtonHtml('Read more', item.pageUrl)}</td>`,
+      `<td align="center">${renderCtaButtonHtml('View live stats', item.pageUrl)}</td>`,
       `<td style="padding-left:16px;font:600 13px/1 ${FONT_SANS};"><a href="${escapeHtml(item.githubUrl)}" style="color:${ACCENT};text-decoration:underline;">GitHub</a></td>`,
       '</tr></table>',
     ].join(''),
@@ -486,7 +485,7 @@ function renderSignalsBoxHtml(
     rows.push(
       [
         `<div style="font:700 16px/1.35 ${FONT_SANS};color:${INK};"><a href="${escapeHtml(item.pageUrl)}" style="color:${INK};text-decoration:none;">${escapeHtml(title)}</a>${item.description ? `: <span style="font-weight:400;color:${INK};">${escapeHtml(item.description)}</span>` : ''}</div>`,
-        `<div style="margin-top:6px;font:400 13px/1.35 ${FONT_SANS};color:${MUTED};">&#9650; ${fmtNum(item.stars)} Stars &middot; +${fmtNum(item.gain)}/wk${item.language ? ` &middot; ${escapeHtml(item.language)}` : ''} &middot; <a href="${escapeHtml(item.pageUrl)}" style="color:${ACCENT};text-decoration:underline;">Stats</a> &middot; <a href="${escapeHtml(item.githubUrl)}" style="color:${MUTED};text-decoration:underline;">GitHub</a></div>`,
+        `<div style="margin-top:6px;font:400 13px/1.35 ${FONT_SANS};color:${MUTED};">${item.language ? `${escapeHtml(item.language)} &middot; ` : ''}<a href="${escapeHtml(item.pageUrl)}" style="color:${ACCENT};text-decoration:underline;">Live stats</a> &middot; <a href="${escapeHtml(item.githubUrl)}" style="color:${MUTED};text-decoration:underline;">GitHub</a></div>`,
       ].join(''),
     )
   }
@@ -496,9 +495,9 @@ function renderSignalsBoxHtml(
     const plats = app.platforms.map((p) => PLATFORM_LABEL[p]).join(', ')
     rows.push(
       [
-        `<div style="margin-bottom:4px;font:400 12px/1.2 ${FONT_SANS};color:${MUTED};">Open-Source App${app.tag ? ` &middot; ${escapeHtml(app.tag)}` : ''}</div>`,
+        `<div style="margin-bottom:4px;font:400 12px/1.2 ${FONT_SANS};color:${MUTED};">Open-Source App${plats ? ` &middot; ${escapeHtml(plats)}` : ''}</div>`,
         `<div style="font:700 16px/1.35 ${FONT_SANS};color:${INK};"><a href="${escapeHtml(app.pageUrl)}" style="color:${INK};text-decoration:none;">${escapeHtml(title)}</a>${app.description ? `: <span style="font-weight:400;">${escapeHtml(app.description)}</span>` : ''}</div>`,
-        `<div style="margin-top:6px;font:400 13px/1.35 ${FONT_SANS};color:${MUTED};">&#9650; ${fmtNum(app.stars)} Stars${plats ? ` &middot; ${escapeHtml(plats)}` : ''} &middot; <a href="${escapeHtml(app.releaseUrl)}" style="color:${ACCENT};text-decoration:underline;">Get release</a></div>`,
+        `<div style="margin-top:6px;font:400 13px/1.35 ${FONT_SANS};color:${MUTED};"><a href="${escapeHtml(app.releaseUrl)}" style="color:${ACCENT};text-decoration:underline;">Latest release</a> &middot; <a href="${escapeHtml(app.pageUrl)}" style="color:${MUTED};text-decoration:underline;">Details</a></div>`,
       ].join(''),
     )
   }
@@ -522,12 +521,12 @@ function renderSignalsBoxHtml(
 
 function renderResourcesBoxHtml(): string {
   const items = [
-    { label: 'Trending Repos', detail: 'Daily, weekly & monthly winners', action: 'Browse now', href: `${SITE_URL}/trending/` },
-    { label: 'Open-Source Apps', detail: 'Installable releases for macOS, Windows, Linux & mobile', action: 'Explore apps', href: `${SITE_URL}/apps/` },
-    { label: 'Hidden Gems', detail: 'High-signal repos under the radar', action: 'Discover gems', href: `${SITE_URL}/gems/` },
-    { label: 'Live News Feed', detail: '18 curated AI & dev publications + Hacker News', action: 'Read news', href: `${SITE_URL}/news/` },
+    { label: 'Trending Repos', detail: 'Explore active GitHub projects', action: 'Browse now', href: `${SITE_URL}/trending/` },
+    { label: 'Open-Source Apps', detail: 'Installable releases across desktop & mobile', action: 'Explore apps', href: `${SITE_URL}/apps/` },
+    { label: 'Hidden Gems', detail: 'Smaller projects worth a closer look', action: 'Discover gems', href: `${SITE_URL}/gems/` },
+    { label: 'Live News Feed', detail: 'Curated AI & engineering publications plus Hacker News', action: 'Read news', href: `${SITE_URL}/news/` },
     { label: 'Toolbox & MCP', detail: 'MCP servers, skills, plugins & coding agents', action: 'Open toolbox', href: `${SITE_URL}/toolbox/` },
-    { label: 'Tech Radar', detail: 'Rising tools organized by category', action: 'View radar', href: `${SITE_URL}/radar/` },
+    { label: 'Tech Radar', detail: 'Notable tools organized by category', action: 'View radar', href: `${SITE_URL}/radar/` },
   ]
   const rows = items
     .map(
@@ -542,12 +541,11 @@ function renderResourcesBoxHtml(): string {
 }
 
 function renderRepoLineText(item: NewsletterRepoItem): string {
-  const prefix = item.rank !== null ? `#${item.rank} ` : '- '
   const lang = item.language ? ` [${item.language}]` : ''
   const lines = [
-    `${prefix}${repoDisplayTitle(item.name)} — ${fmtNum(item.stars)} stars (+${fmtNum(item.gain)} this week)${lang}`,
+    `- ${repoDisplayTitle(item.name)}${lang}`,
     ...(item.description ? [`  ${item.description}`] : []),
-    `  Stats: ${item.pageUrl}`,
+    `  Live stats: ${item.pageUrl}`,
     `  GitHub: ${item.githubUrl}`,
   ]
   return lines.join('\n')
@@ -555,12 +553,11 @@ function renderRepoLineText(item: NewsletterRepoItem): string {
 
 function renderAppLineText(app: NewsletterAppItem): string {
   const platforms = app.platforms.map((p) => PLATFORM_LABEL[p]).join(', ')
-  const meta = [app.tag, app.released, platforms].filter(Boolean).join(' · ')
   const lines = [
-    `- ${repoDisplayTitle(app.name)} — ${fmtNum(app.stars)} stars (+${fmtNum(app.gain)} this week)${meta ? ` (${meta})` : ''}`,
+    `- ${repoDisplayTitle(app.name)}${platforms ? ` (${platforms})` : ''}`,
     ...(app.description ? [`  ${app.description}`] : []),
-    `  Stats: ${app.pageUrl}`,
-    `  Release: ${app.releaseUrl}`,
+    `  Details: ${app.pageUrl}`,
+    `  Latest release: ${app.releaseUrl}`,
   ]
   return lines.join('\n')
 }
@@ -609,9 +606,9 @@ export async function buildNewsletter(opts: BuildNewsletterOptions): Promise<New
   const starsToday = typeof meta?.starsToday === 'number' && Number.isFinite(meta.starsToday) && meta.starsToday > 0 ? meta.starsToday : undefined
   const top = trending[0]
   const topTitle = repoDisplayTitle(top.name)
-  const rawSubject = `Git of Anton Weekly: ${topTitle} (+${fmtNum(top.gain)} stars)${news.length ? ` & ${news.length} AI stories` : ''} (${date})`
+  const rawSubject = `Git of Anton Weekly: ${topTitle}, open-source picks & AI news (${date})`
   const subject = rawSubject.replace(/[\r\n]+/g, ' ').trim()
-  const previewText = `${NEWSLETTER_TAGLINE}: #1 ${topTitle} (+${fmtNum(top.gain)}/wk)${gem ? `, gem ${repoDisplayTitle(gem.name)}` : ''}${news.length ? `, plus ${news.length} curated stories` : ''}.`
+  const previewText = `${NEWSLETTER_TAGLINE}: featuring ${topTitle}${gem ? `, ${repoDisplayTitle(gem.name)}` : ''}, and fresh AI & engineering reads.`
 
   // Postal-free footer: no physical address is included (not required in our jurisdiction;
   // TODO: add a mailing address here only if required by Resend compliance).
@@ -627,10 +624,10 @@ export async function buildNewsletter(opts: BuildNewsletterOptions): Promise<New
   const readTime = estimateReadTime(trending, rising, gem, apps, news)
   const leadNews = news[0]
   const introParagraphs = [
-    `<p style="margin:0 0 12px;font:400 15px/1.6 ${FONT_SANS};color:${INK};"><a href="${escapeHtml(top.pageUrl)}" style="color:${ACCENT};text-decoration:none;font-weight:700;">${escapeHtml(topTitle)}</a> leads this week&apos;s GitHub rankings with <strong>+${fmtNum(top.gain)} new stars</strong> (${fmtNum(top.stars)} total)${starsToday ? `, part of <strong>${fmtNum(starsToday)} stars</strong> gained across tracked repos today` : ''}.</p>`,
+    `<p style="margin:0 0 12px;font:400 15px/1.6 ${FONT_SANS};color:${INK};">A curated roundup of notable open-source projects gaining momentum — including <a href="${escapeHtml(top.pageUrl)}" style="color:${ACCENT};text-decoration:none;font-weight:700;">${escapeHtml(topTitle)}</a> — along with fresh app releases and engineering reads.</p>`,
     leadNews
-      ? `<p style="margin:0;font:400 15px/1.6 ${FONT_SANS};color:${INK};">Plus: <a href="${escapeHtml(leadNews.url)}" style="color:${ACCENT};text-decoration:none;font-weight:600;">${escapeHtml(leadNews.title)}</a> from ${escapeHtml(leadNews.sourceName)}, ${Math.max(0, news.length - 1)} more AI &amp; engineering stories, ${rising.length} fast-rising projects, and ${apps.length} open-source apps.</p>`
-      : `<p style="margin:0;font:400 15px/1.6 ${FONT_SANS};color:${INK};">Inside this issue: the top ${trending.length} trending repos, ${rising.length} fast-rising projects${gem ? ', our hidden gem of the week' : ''}, and ${apps.length} open-source apps.</p>`,
+      ? `<p style="margin:0;font:400 15px/1.6 ${FONT_SANS};color:${INK};">Also inside: <a href="${escapeHtml(leadNews.url)}" style="color:${ACCENT};text-decoration:none;font-weight:600;">${escapeHtml(leadNews.title)}</a> from ${escapeHtml(leadNews.sourceName)}, more highlights from AI labs and developer blogs, and links to live trackers.</p>`
+      : `<p style="margin:0;font:400 15px/1.6 ${FONT_SANS};color:${INK};">Inside this issue: featured open-source projects, rising tools${gem ? ', a hidden gem spotlight' : ''}, and installable releases.</p>`,
   ].join('')
 
   const introBoxHtml = renderBoxHtml(
@@ -640,10 +637,10 @@ export async function buildNewsletter(opts: BuildNewsletterOptions): Promise<New
   const summaryBoxHtml = renderSummaryBoxHtml(readTime, trending, gem, news, rising, apps)
 
   const featuredBoxes: string[] = [
-    renderFeaturedRepoBoxHtml('Top Repo · #1 Trending', trending[0]),
+    renderFeaturedRepoBoxHtml('Featured Project', trending[0]),
   ]
-  if (trending[1]) featuredBoxes.push(renderFeaturedRepoBoxHtml('Top Repo · #2 Trending', trending[1]))
-  if (gem) featuredBoxes.push(renderFeaturedRepoBoxHtml('Hidden Gem of the Week', gem))
+  if (trending[1]) featuredBoxes.push(renderFeaturedRepoBoxHtml('Spotlight', trending[1]))
+  if (gem) featuredBoxes.push(renderFeaturedRepoBoxHtml('Hidden Gem', gem))
 
   const signalsBoxHtml = renderSignalsBoxHtml(rising, trending.slice(2), apps, news)
   const resourcesBoxHtml = renderResourcesBoxHtml()
@@ -675,24 +672,23 @@ export async function buildNewsletter(opts: BuildNewsletterOptions): Promise<New
   const textParts: string[] = [
     `GIT OF ANTON WEEKLY (${date})`,
     NEWSLETTER_TAGLINE,
-    ...(starsToday ? [`${fmtNum(starsToday)} stars gained across tracked GitHub repos today.`] : []),
     '',
-    `TRENDING THIS WEEK (TOP ${trending.length})`,
+    'FEATURED PROJECTS',
     ...trending.map(renderRepoLineText),
-    `Full list: ${SITE_URL}/trending/`,
+    `Explore more: ${SITE_URL}/trending/`,
   ]
 
   if (news.length > 0) {
-    textParts.push('', `AI & OPEN-SOURCE NEWS (TOP ${news.length})`, ...news.map(renderNewsLineText), `All news: ${SITE_URL}/news/`)
+    textParts.push('', 'AI & OPEN-SOURCE NEWS', ...news.map(renderNewsLineText), `All news: ${SITE_URL}/news/`)
   }
   if (rising.length > 0) {
-    textParts.push('', `FASTEST RISING (TOP ${rising.length})`, ...rising.map(renderRepoLineText), `Full list: ${SITE_URL}/rising/`)
+    textParts.push('', 'RISING PROJECTS', ...rising.map(renderRepoLineText), `Explore rising: ${SITE_URL}/rising/`)
   }
   if (gem) {
-    textParts.push('', 'HIDDEN GEM OF THE WEEK', renderRepoLineText(gem), `More gems: ${SITE_URL}/gems/`)
+    textParts.push('', 'HIDDEN GEM', renderRepoLineText(gem), `More gems: ${SITE_URL}/gems/`)
   }
   if (apps.length > 0) {
-    textParts.push('', 'NEWEST OPEN-SOURCE APPS', ...apps.map(renderAppLineText), `All apps: ${SITE_URL}/apps/`)
+    textParts.push('', 'OPEN-SOURCE APPS', ...apps.map(renderAppLineText), `All apps: ${SITE_URL}/apps/`)
   }
 
   textParts.push(
