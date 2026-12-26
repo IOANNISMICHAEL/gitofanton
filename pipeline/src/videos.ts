@@ -15,6 +15,8 @@ import {
   type FeaturedRecord,
   type FetchLike,
   assertValidDate,
+  comparePairKey,
+  hadComparePair,
   loadFeatured,
   pageUrlFor,
   passesHardRules,
@@ -32,6 +34,7 @@ const REPO_RE = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/
 /** Repos that are reading material, not a tool a video can explain. */
 const NOT_A_TOOL_RE = /awesome|roadmap|interview|curated list|cheat ?sheet|tutorial|\bcourse\b|\bbooks?\b|leaked|system prompts/i
 
+export type SimilarPick = Omit<Pick, 'similar'> & { score: number; sharedTopics: string[] }
 export type Pick = {
   repo: string
   id: number
@@ -45,8 +48,75 @@ export type Pick = {
   page: string
   untrusted_description: string | null
   untrusted_readme: string
+  similar?: SimilarPick[]
 }
 export type Picks = { date: string; generated_at: string; untrusted_note: string; picks: Pick[] }
+
+export const SIMILAR_MAX_CANDIDATES = 3
+export const SIMILAR_MIN_SCORE = 3
+const DESC_STOPWORDS = new Set([
+  'a', 'an', 'and', 'app', 'are', 'as', 'at', 'be', 'built', 'by', 'can', 'code', 'for', 'free', 'from',
+  'github', 'in', 'into', 'is', 'it', 'its', 'like', 'made', 'more', 'new', 'of', 'on', 'open', 'or',
+  'project', 'repo', 'repository', 'run', 'simple', 'source', 'that', 'the', 'this', 'to', 'tool',
+  'tools', 'use', 'using', 'via', 'with', 'without', 'your',
+])
+
+const GENERIC_TOPICS = new Set([
+  'ai', 'agent', 'agents', 'ai-agent', 'ai-agents', 'llm', 'llms', 'chatgpt', 'openai',
+  'open-source', 'opensource', 'python', 'typescript', 'javascript', 'rust', 'go', 'cli',
+  'devtools', 'developer-tools', 'productivity', 'automation', 'machine-learning',
+])
+
+const descTokens = (s: string | null | undefined): Set<string> => {
+  const out = new Set<string>()
+  if (!s) return out
+  for (const w of s.toLowerCase().split(/[^a-z0-9]+/)) {
+    if (w.length >= 3 && !DESC_STOPWORDS.has(w)) out.add(w)
+  }
+  return out
+}
+
+/** Deterministic rival candidate ranking using category, topic overlap, description overlap, and popularity. */
+export function findSimilarCandidates(
+  target: { repo: string; category: string; topics: readonly string[]; untrusted_description: string | null },
+  pool: readonly View['items'][number][],
+  featured: readonly FeaturedRecord[],
+  date: string,
+  maxCandidates = SIMILAR_MAX_CANDIDATES,
+): { item: View['items'][number]; score: number; sharedTopics: string[] }[] {
+  const targetOwner = target.repo.split('/')[0].toLowerCase()
+  const targetLower = target.repo.toLowerCase()
+  const targetTopics = new Set(target.topics.map((t) => t.toLowerCase()))
+  const targetTokens = descTokens(target.untrusted_description)
+  const seen = new Set<string>()
+  const scored: { item: View['items'][number]; score: number; sharedTopics: string[] }[] = []
+
+  for (const it of pool) {
+    if (!REPO_RE.test(it.n) || it.c !== target.category) continue
+    const lower = it.n.toLowerCase()
+    if (lower === targetLower || seen.has(lower)) continue
+    if (it.n.split('/')[0].toLowerCase() === targetOwner) continue
+    seen.add(lower)
+    if (!passesHardRules({ name: it.n, stars: it.s, rank: 1, createdAt: it.cr, flag: it.f }, date)) continue
+    if (NOT_A_TOOL_RE.test(`${it.n} ${it.d ?? ''}`)) continue
+    if (hadComparePair([target.repo, it.n], featured)) continue
+
+    const sharedTopics = it.t.filter((t) => targetTopics.has(t.toLowerCase()))
+    const topicScore = sharedTopics.reduce((sum, t) => sum + (GENERIC_TOPICS.has(t.toLowerCase()) ? 0.5 : 4), 0)
+    const candTokens = descTokens(it.d)
+    let sharedDesc = 0
+    for (const tok of targetTokens) {
+      if (candTokens.has(tok)) sharedDesc++
+    }
+    const baseScore = topicScore + Math.min(sharedDesc, 4) * 1.5
+    if (baseScore < SIMILAR_MIN_SCORE) continue
+    const starBonus = Math.min(3, Math.log10(Math.max(1, it.s)) * 0.5)
+    scored.push({ item: it, score: Number((baseScore + starBonus).toFixed(2)), sharedTopics })
+  }
+
+  scored.sort((a, b) => b.score - a.score || b.item.s - a.item.s)
+  return scored.slice(0, maxCandidates)
+}
 
 export const picksKey = (date: string) => `post:${assertValidDate(date)}-picks`
 export const videoId = (date: string, slot: number) => {
@@ -381,6 +451,74 @@ export async function buildPicks(opts: {
     })
   }
   if (picks.length < 2) throw new Error(`Only ${picks.length} eligible repo(s) for ${date}; need 2`)
+
+  // Enrich each pick with up to 3 rival candidates (same category, topic/description overlap, READMEs fetched).
+  const readmeCache = new Map<string, string | null>(picks.map((p) => [p.repo.toLowerCase(), p.untrusted_readme]))
+  const categoryPools = new Map<string, View['items']>()
+  const uniqueCats = [...new Set(picks.map((p) => p.category))]
+  let monthItems: View['items'] = []
+  try {
+    const mr = await fetcher(`${DATA_BASE_URL}/lists/trending/month/all.json`)
+    if (mr.ok) monthItems = ((await mr.json()) as View).items ?? []
+  } catch { /* optional enrichment */ }
+  for (const cat of uniqueCats) {
+    let catItems: View['items'] = []
+    try {
+      const cr = await fetcher(`${DATA_BASE_URL}/lists/trending/all/${encodeURIComponent(cat)}.json`)
+      if (cr.ok) catItems = ((await cr.json()) as View).items ?? []
+    } catch { /* optional enrichment */ }
+    categoryPools.set(cat, [...view.items, ...monthItems, ...catItems])
+  }
+
+  for (const p of picks) {
+    const pool = categoryPools.get(p.category) ?? view.items
+    const candidates = findSimilarCandidates(p, pool, opts.featured, date, 6)
+    const similar: SimilarPick[] = []
+    for (const c of candidates) {
+      if (similar.length >= SIMILAR_MAX_CANDIDATES) break
+      const key = c.item.n.toLowerCase()
+      let readme = readmeCache.get(key)
+      if (readme === undefined) {
+        try {
+          const rr = await fetcher(`https://api.github.com/repos/${c.item.n}/readme`, {
+            headers: {
+              accept: 'application/vnd.github.raw+json',
+              'user-agent': 'gitofanton',
+              ...(opts.githubToken ? { authorization: `Bearer ${opts.githubToken}` } : {}),
+            },
+          })
+          if (rr.ok) {
+            const cleaned = cleanReadme(await rr.text())
+            readme = cleaned.length >= README_MIN_CHARS && mostlyLatin(cleaned) ? cleaned : null
+          } else {
+            readme = null
+          }
+        } catch {
+          readme = null
+        }
+        readmeCache.set(key, readme)
+      }
+      if (!readme) continue
+      similar.push({
+        repo: c.item.n,
+        id: c.item.id,
+        stars: c.item.s,
+        gain: c.item.g,
+        language: c.item.l,
+        category: c.item.c,
+        topics: c.item.t,
+        created: c.item.cr,
+        url: `https://github.com/${c.item.n}`,
+        page: pageUrlFor(c.item.n, c.item.ip),
+        untrusted_description: c.item.d,
+        untrusted_readme: readme,
+        score: c.score,
+        sharedTopics: c.sharedTopics,
+      })
+    }
+    if (similar.length > 0) p.similar = similar
+  }
+
   return {
     date,
     generated_at: new Date().toISOString(),
@@ -505,6 +643,170 @@ export function toSpec(script: VideoScript, pick: Pick, date: string, slot: numb
 }
 export type VideoSpec = ReturnType<typeof toSpec>
 
+// ---------- comparison script validation ----------
+
+export type CompareToolScript = { repo: string; tool: string; pickIf: string; caption: string; say: string }
+export type CompareScript = {
+  kind: 'compare'
+  tags: string[]
+  hook: Scene
+  items: CompareToolScript[]
+  verdict: Scene
+  closing?: string
+}
+
+export const COMPARE_LIMITS = {
+  tool: 16,
+  tag: 24,
+  title: 44,
+  caption: 68,
+  pickIf: 64,
+  say: 180,
+  closing: 70,
+  minItems: 2,
+  maxItems: 3,
+  minWords: 50,
+  maxWords: 115,
+} as const
+
+/** Look up a repo across today's picks and all attached `similar` rivals. */
+function findInPicksPool(repo: string, picks: Picks): Pick | SimilarPick | undefined {
+  const lower = repo.toLowerCase()
+  const direct = picks.picks.find((p) => p.repo.toLowerCase() === lower)
+  if (direct) return direct
+  for (const p of picks.picks) {
+    const rival = p.similar?.find((s) => s.repo.toLowerCase() === lower)
+    if (rival) return rival
+  }
+  return undefined
+}
+
+export function validateCompareScript(raw: string, picks: Picks): { script: CompareScript; resolved: (Pick | SimilarPick)[] } {
+  if (raw.length > 8000) throw new Error('Compare script is too long (8000 characters max)')
+  let json: unknown
+  try {
+    json = JSON.parse(raw)
+  } catch {
+    throw new Error('Compare script is not valid JSON')
+  }
+  const o = obj(json, 'script', ['kind', 'tags', 'hook', 'items', 'verdict', 'closing'])
+  if (o.kind !== 'compare') throw new Error('script.kind must be "compare"')
+  if (!Array.isArray(o.tags) || o.tags.length < 1 || o.tags.length > 3) throw new Error('script.tags must have 1 to 3 items')
+  if (!Array.isArray(o.items) || o.items.length < COMPARE_LIMITS.minItems || o.items.length > COMPARE_LIMITS.maxItems) {
+    throw new Error('script.items must have 2 or 3 repos')
+  }
+
+  const seenRepos = new Set<string>()
+  const seenOwners = new Set<string>()
+  const resolved: (Pick | SimilarPick)[] = []
+  const items: CompareToolScript[] = o.items.map((v, i) => {
+    const io = obj(v, `items[${i}]`, ['repo', 'tool', 'pickIf', 'caption', 'say'])
+    if (typeof io.repo !== 'string') throw new Error(`items[${i}].repo must be text`)
+    const found = findInPicksPool(io.repo, picks)
+    if (!found) throw new Error(`items[${i}].repo must be one of the picks or similar rivals for ${picks.date}`)
+    const lower = found.repo.toLowerCase()
+    const owner = lower.split('/')[0]
+    if (seenRepos.has(lower)) throw new Error(`Duplicate repo in comparison: ${found.repo}`)
+    if (seenOwners.has(owner)) throw new Error(`Comparison repos must have different owners (${owner})`)
+    seenRepos.add(lower)
+    seenOwners.add(owner)
+    resolved.push(found)
+
+    const source = `${found.repo}\n${found.untrusted_description ?? ''}\n${found.untrusted_readme}`
+    const tool = text(io.tool, `items[${i}].tool`, COMPARE_LIMITS.tool)
+    const toolKey = normAlnum(tool)
+    const inPick = [found.repo, found.untrusted_description ?? '', found.untrusted_readme].some((s) => normAlnum(s).includes(toolKey))
+    if (!toolKey || !inPick) {
+      throw new Error(`items[${i}].tool "${tool}" does not match ${found.repo}'s name, description or README`)
+    }
+    const item: CompareToolScript = {
+      repo: found.repo,
+      tool,
+      pickIf: text(io.pickIf, `items[${i}].pickIf`, COMPARE_LIMITS.pickIf),
+      caption: text(io.caption, `items[${i}].caption`, COMPARE_LIMITS.caption),
+      say: text(io.say, `items[${i}].say`, COMPARE_LIMITS.say),
+    }
+    // Check numbers strictly against this repo's OWN README/description.
+    numbersFromSource(item.pickIf, source, `items[${i}].pickIf`)
+    numbersFromSource(item.caption, source, `items[${i}].caption`)
+    numbersFromSource(item.say, source, `items[${i}].say`)
+    return item
+  })
+
+  const combinedSource = resolved.map((r) => `${r.repo}\n${r.untrusted_description ?? ''}\n${r.untrusted_readme}`).join('\n')
+  const scene = (v: unknown, where: string): Scene => {
+    const so = obj(v, where, ['title', 'caption', 'say'])
+    return {
+      title: text(so.title, `${where}.title`, COMPARE_LIMITS.title),
+      caption: text(so.caption, `${where}.caption`, COMPARE_LIMITS.caption),
+      say: text(so.say, `${where}.say`, COMPARE_LIMITS.say),
+    }
+  }
+  const script: CompareScript = {
+    kind: 'compare',
+    tags: o.tags.map((t, i) => text(t, `tags[${i}]`, COMPARE_LIMITS.tag)),
+    hook: scene(o.hook, 'hook'),
+    items,
+    verdict: scene(o.verdict, 'verdict'),
+    ...(o.closing === undefined ? {} : { closing: text(o.closing, 'closing', COMPARE_LIMITS.closing) }),
+  }
+  for (const [label, sc] of [['hook', script.hook], ['verdict', script.verdict]] as const) {
+    numbersFromSource(sc.title, combinedSource, `${label}.title`)
+    numbersFromSource(sc.caption, combinedSource, `${label}.caption`)
+    numbersFromSource(sc.say, combinedSource, `${label}.say`)
+  }
+  script.tags.forEach((t, i) => numbersFromSource(t, combinedSource, `tags[${i}]`))
+  if (script.closing !== undefined) numbersFromSource(script.closing, combinedSource, 'closing')
+
+  const total = [script.hook, ...script.items, script.verdict].reduce((n, s) => n + words(s.say), 0)
+  if (total < COMPARE_LIMITS.minWords || total > COMPARE_LIMITS.maxWords) {
+    throw new Error(`The compare voice script is ${total} words; it must be ${COMPARE_LIMITS.minWords} to ${COMPARE_LIMITS.maxWords}`)
+  }
+  return { script, resolved }
+}
+
+/** Refuse an exact comparison group that already ran (unless re-rendering the same date). */
+export function assertCompareFresh(repos: readonly string[], date: string, featured: readonly FeaturedRecord[]) {
+  if (hadComparePair(repos, featured.filter((r) => r.date !== date))) {
+    throw new Error(`Comparison pair ${comparePairKey(repos)} already had a video`)
+  }
+}
+
+export function toCompareSpec(script: CompareScript, resolved: readonly (Pick | SimilarPick)[], date: string, slot: number) {
+  const id = videoId(date, slot)
+  const items = script.items.map((it, i) => {
+    const r = resolved[i]
+    return {
+      repo: r.repo,
+      repoId: r.id,
+      tool: it.tool,
+      stars: r.stars,
+      gain: r.gain,
+      language: r.language,
+      category: r.category,
+      created: r.created,
+      topics: r.topics,
+      pickIf: it.pickIf,
+      caption: it.caption,
+      say: it.say,
+    }
+  })
+  return {
+    kind: 'compare' as const,
+    id,
+    slot,
+    date,
+    name: comparePairKey(items.map((x) => x.repo)),
+    tool: items.map((x) => x.tool).join(' vs '),
+    tags: script.tags,
+    hook: script.hook,
+    items,
+    verdict: script.verdict,
+    outro: { say: `${script.closing ?? 'Which one would you pick?'} Compare more at Git of Anton dot com.` },
+  }
+}
+export type CompareVideoSpec = ReturnType<typeof toCompareSpec>
+
 // ---------- publishing ----------
 
 type Kv = { get: (k: string) => Promise<Buffer | null>; put: (k: string, v: Buffer) => Promise<void> }
@@ -529,8 +831,10 @@ const loadOther = async (date: string, slot: number, kv: Kv): Promise<{ repo?: s
   return buf ? (JSON.parse(buf.toString('utf8')) as { repo?: string }) : null
 }
 
+const isCompareSpec = (s: VideoSpec | CompareVideoSpec): s is CompareVideoSpec => 'kind' in s && s.kind === 'compare'
+
 export async function publishVideo(
-  o: { spec: VideoSpec; video: Buffer; sheet: Buffer; cover: Buffer; page: string; now?: Date },
+  o: { spec: VideoSpec | CompareVideoSpec; video: Buffer; sheet: Buffer; cover: Buffer; page: string; now?: Date },
   kv: Kv = realKv,
 ) {
   const { spec } = o
@@ -539,35 +843,64 @@ export async function publishVideo(
     if (b.length === 0 || b.length > KV_MAX_VALUE_BYTES) throw new Error(`The ${name} is empty or over the 25 MiB KV limit`)
   }
   assertValidCoverJpeg(o.cover)
-  const post = {
-    id,
-    date: spec.date,
-    slot: spec.slot,
-    format: 'repo-video',
-    repo: spec.name,
-    tool: spec.tool,
-    stars: spec.stars,
-    gain: spec.gain,
-    url: `https://github.com/${spec.name}`,
-    page: o.page,
-    video: `${SITE_URL}/media/posts/${id}.mp4`,
-    sheet: `${SITE_URL}/media/posts/${id}.jpg`,
-    cover: `${SITE_URL}/media/posts/${id}-cover.jpg`,
-    voice: [spec.hook, ...spec.scenes, spec.outro].map((s) => s.say),
-    rendered_at: (o.now ?? new Date()).toISOString(),
-  }
+  const isCompare = isCompareSpec(spec)
+  const format = isCompare ? 'repo-compare' : 'repo-video'
+  const post = isCompareSpec(spec)
+    ? {
+        id,
+        date: spec.date,
+        slot: spec.slot,
+        format,
+        repo: spec.tool,
+        pair: spec.name,
+        repos: spec.items.map((it) => ({
+          repo: it.repo,
+          tool: it.tool,
+          stars: it.stars,
+          gain: it.gain,
+          language: it.language,
+          url: `https://github.com/${it.repo}`,
+        })),
+        tool: spec.tool,
+        stars: spec.items[0].stars,
+        gain: spec.items[0].gain,
+        url: `https://github.com/${spec.items[0].repo}`,
+        page: o.page,
+        video: `${SITE_URL}/media/posts/${id}.mp4`,
+        sheet: `${SITE_URL}/media/posts/${id}.jpg`,
+        cover: `${SITE_URL}/media/posts/${id}-cover.jpg`,
+        voice: [spec.hook, ...spec.items, spec.verdict, spec.outro].map((s) => s.say),
+        rendered_at: (o.now ?? new Date()).toISOString(),
+      }
+    : {
+        id,
+        date: spec.date,
+        slot: spec.slot,
+        format,
+        repo: spec.name,
+        tool: spec.tool,
+        stars: spec.stars,
+        gain: spec.gain,
+        url: `https://github.com/${spec.name}`,
+        page: o.page,
+        video: `${SITE_URL}/media/posts/${id}.mp4`,
+        sheet: `${SITE_URL}/media/posts/${id}.jpg`,
+        cover: `${SITE_URL}/media/posts/${id}-cover.jpg`,
+        voice: [spec.hook, ...spec.scenes, spec.outro].map((s) => s.say),
+        rendered_at: (o.now ?? new Date()).toISOString(),
+      }
   // Media first, so a failure never leaves a public entry without its video.
   await kv.put(`postvideo:${id}`, o.video)
   await kv.put(`postsheet:${id}`, o.sheet)
   await kv.put(`postcover:${id}`, o.cover)
   await kv.put(`post:${id}`, Buffer.from(JSON.stringify(post)))
   const featured = await loadFeatured(kv.get)
-  const rest = featured.filter((r) => !(r.date === spec.date && r.item.toLowerCase() === spec.name.toLowerCase()))
-  await saveFeatured(
-    pruneFeatured([...rest, { item: spec.name, id: spec.repoId, date: spec.date, format: 'repo-video', milestones: [] }], spec.date),
-    kv.put,
-  )
-  log('video published', { id, repo: spec.name, bytes: o.video.length, coverBytes: o.cover.length })
+  const rest = featured.filter((r) => !(r.date === spec.date && r.format === format && r.item.toLowerCase() === spec.name.toLowerCase()))
+  const newRecord: FeaturedRecord = isCompareSpec(spec)
+    ? { item: spec.name, date: spec.date, format: 'repo-compare', milestones: [] }
+    : { item: spec.name, id: spec.repoId, date: spec.date, format: 'repo-video', milestones: [] }
+  await saveFeatured(pruneFeatured([...rest, newRecord], spec.date), kv.put)
+  log('video published', { id, format, repo: spec.name, bytes: o.video.length, coverBytes: o.cover.length })
   return post
 }
 
@@ -623,7 +956,32 @@ async function main() {
   }
   if (command === 'spec') {
     const slot = Number(process.env.VIDEO_SLOT)
-    const { script, pick } = validateScript(process.env.VIDEO_SCRIPT ?? '', await loadPicks(date))
+    const rawScript = process.env.VIDEO_SCRIPT ?? ''
+    const picks = await loadPicks(date)
+    let isCompare = false
+    try {
+      const parsed = JSON.parse(rawScript) as { kind?: unknown }
+      isCompare = parsed?.kind === 'compare'
+    } catch { /* validateScript will surface JSON error */ }
+    if (isCompare) {
+      const { script, resolved } = validateCompareScript(rawScript, picks)
+      videoId(date, slot)
+      assertCompareFresh(resolved.map((r) => r.repo), date, await loadFeatured())
+      const spec = toCompareSpec(script, resolved, date, slot)
+      const coverOuts = [flag('cover-image'), flag('cover-image-b'), flag('cover-image-c')]
+      const coverSources: string[] = []
+      for (const [idx, r] of resolved.entries()) {
+        const outFile = coverOuts[idx]
+        if (!outFile) continue
+        const rawReadme = await fetchRawReadme(r.repo, process.env.GITHUB_TOKEN)
+        const picked = await pickCoverImage(r.repo, rawReadme)
+        writeFileSync(outFile, picked.bytes)
+        coverSources.push(picked.url)
+      }
+      writeFileSync(need('out'), JSON.stringify({ ...spec, coverSources }, null, 2))
+      return log('spec ok', { id: videoId(date, slot), kind: 'compare', repos: resolved.map((r) => r.repo), coverSources })
+    }
+    const { script, pick } = validateScript(rawScript, picks)
     videoId(date, slot)
     assertFresh(pick, date, await loadOther(date, slot, realKv), await loadFeatured())
     const spec = toSpec(script, pick, date, slot)
@@ -639,8 +997,12 @@ async function main() {
     return log('spec ok', { id: videoId(date, slot), repo: pick.repo })
   }
   if (command === 'publish') {
-    const spec = JSON.parse(readFileSync(need('spec'), 'utf8')) as VideoSpec
-    const page = (await loadPicks(spec.date)).picks.find((p) => p.repo === spec.name)?.page ?? SITE_URL
+    const spec = JSON.parse(readFileSync(need('spec'), 'utf8')) as VideoSpec | CompareVideoSpec
+    const loadedPicks = await loadPicks(spec.date)
+    const isCompare = 'kind' in spec && spec.kind === 'compare'
+    const page = isCompare
+      ? loadedPicks.picks.find((p) => p.repo === spec.items[0].repo)?.page ?? SITE_URL
+      : loadedPicks.picks.find((p) => p.repo === spec.name)?.page ?? SITE_URL
     await publishVideo({
       spec,
       video: readFileSync(need('video')),

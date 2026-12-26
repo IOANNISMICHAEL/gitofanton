@@ -57,7 +57,7 @@ jobs:
           VIDEO_DATE: ${{ inputs.date }}
           VIDEO_SLOT: ${{ inputs.slot }}
           VIDEO_SCRIPT: ${{ inputs.script }}
-        run: node pipeline/src/videos.ts spec --out "$RUNNER_TEMP/spec.json" --cover-image "$RUNNER_TEMP/cover-source"
+        run: node pipeline/src/videos.ts spec --out "$RUNNER_TEMP/spec.json" --cover-image "$RUNNER_TEMP/cover-source" --cover-image-b "$RUNNER_TEMP/cover-source-b" --cover-image-c "$RUNNER_TEMP/cover-source-c"
 
       - name: Install video packages
         run: |
@@ -76,7 +76,7 @@ jobs:
 
       - name: Render
         run: |
-          KOKORO_CACHE_DIR="$HOME/.cache/kokoro-tts" pnpm --dir video exec node render-repo.ts --spec "$RUNNER_TEMP/spec.json" --out "$RUNNER_TEMP/video.mp4" --cover "$RUNNER_TEMP/cover.jpg" --cover-image "$RUNNER_TEMP/cover-source"
+          KOKORO_CACHE_DIR="$HOME/.cache/kokoro-tts" pnpm --dir video exec node render-repo.ts --spec "$RUNNER_TEMP/spec.json" --out "$RUNNER_TEMP/video.mp4" --cover "$RUNNER_TEMP/cover.jpg" --cover-image "$RUNNER_TEMP/cover-source" --cover-image-b "$RUNNER_TEMP/cover-source-b" --cover-image-c "$RUNNER_TEMP/cover-source-c"
           ffmpeg -y -v error -i "$RUNNER_TEMP/video.mp4" -vf "fps=1/4,scale=324:-2,tile=5x3" -frames:v 1 -q:v 4 "$RUNNER_TEMP/sheet.jpg"
 
       - name: Publish

@@ -1,11 +1,17 @@
 import React from 'react'
 import { Composition, Still } from 'remotion'
+import { CompareCover } from './compositions/CompareCover'
+import { CompareVideo } from './compositions/CompareVideo'
 import { RepoCover } from './compositions/RepoCover'
 import { RepoVideo } from './compositions/RepoVideo'
 import {
+  COMPARE_COMPOSITION_ID,
+  COMPARE_COVER_COMPOSITION_ID,
   COVER_COMPOSITION_ID,
   REPO_COMPOSITION_ID,
   repoTotalFrames,
+  type CompareCoverProps,
+  type CompareVideoProps,
   type RepoCoverProps,
   type RepoVideoProps,
 } from './repo'
@@ -34,6 +40,34 @@ const SAMPLE_COVER: RepoCoverProps = {
   imageFile: 'cover.png',
 }
 
+const SAMPLE_COMPARE: CompareVideoProps = {
+  spec: {
+    kind: 'compare',
+    date: '2026-12-25',
+    slot: 2,
+    name: 'owner/a|owner/b',
+    tool: 'A vs B',
+    tags: [],
+    hook: { title: 'A vs B', caption: 'Head to head.', say: 'A versus B.' },
+    items: [
+      { repo: 'owner/a', tool: 'A', stars: 1000, gain: 200, pickIf: 'You want A.', caption: 'Fast.', say: 'Pick A.' },
+      { repo: 'owner/b', tool: 'B', stars: 800, gain: 150, pickIf: 'You want B.', caption: 'Simple.', say: 'Pick B.' },
+    ],
+    verdict: { title: 'Pick by job', caption: 'Side by side.', say: 'Both work.' },
+    outro: { say: 'Which one would you pick?' },
+  },
+  voice: [{ durationSec: 2 }, { durationSec: 2 }, { durationSec: 2 }, { durationSec: 2 }, { durationSec: 2 }],
+}
+
+const SAMPLE_COMPARE_COVER: CompareCoverProps = {
+  title: 'A vs B',
+  tagline: 'Open source comparison',
+  items: [
+    { tool: 'A', repo: 'owner/a', imageFile: 'cover-0.png' },
+    { tool: 'B', repo: 'owner/b', imageFile: 'cover-1.png' },
+  ],
+}
+
 export const RemotionRoot: React.FC = () => {
   return (
     <>
@@ -53,6 +87,23 @@ export const RemotionRoot: React.FC = () => {
         width={VIDEO_WIDTH}
         height={VIDEO_HEIGHT}
         defaultProps={SAMPLE_COVER}
+      />
+      <Composition
+        id={COMPARE_COMPOSITION_ID}
+        component={CompareVideo}
+        durationInFrames={repoTotalFrames(SAMPLE_COMPARE.voice)}
+        fps={VIDEO_FPS}
+        width={VIDEO_WIDTH}
+        height={VIDEO_HEIGHT}
+        defaultProps={SAMPLE_COMPARE}
+        calculateMetadata={({ props }) => ({ durationInFrames: repoTotalFrames(props.voice) })}
+      />
+      <Still
+        id={COMPARE_COVER_COMPOSITION_ID}
+        component={CompareCover}
+        width={VIDEO_WIDTH}
+        height={VIDEO_HEIGHT}
+        defaultProps={SAMPLE_COMPARE_COVER}
       />
     </>
   )

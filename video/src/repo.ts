@@ -53,7 +53,58 @@ export type RepoCoverProps = {
 
 export const REPO_COMPOSITION_ID = 'RepoExplainer'
 export const COVER_COMPOSITION_ID = 'RepoCover'
+export const COMPARE_COMPOSITION_ID = 'RepoCompare'
+export const COMPARE_COVER_COMPOSITION_ID = 'RepoCompareCover'
 export const REPO_FPS = 30
+
+export type CompareItem = {
+  repo: string
+  repoId?: number
+  tool: string
+  stars: number
+  gain: number
+  language?: string | null
+  category?: string
+  created?: string
+  topics?: string[]
+  pickIf: string
+  caption: string
+  say: string
+  heroImage?: string
+}
+
+export type CompareVideoSpec = {
+  kind: 'compare'
+  date: string
+  slot: number
+  name: string
+  tool: string
+  tags: string[]
+  hook: RepoScene
+  items: CompareItem[]
+  verdict: RepoScene
+  outro: { say: string }
+}
+
+export type CompareVideoProps = {
+  spec: CompareVideoSpec
+  voice: { file?: string; durationSec: number }[]
+  musicFile?: string
+  masteredAudio?: boolean
+}
+
+export type CompareCoverProps = {
+  title: string
+  tagline: string
+  items: { tool: string; repo: string; imageFile: string }[]
+}
+
+export const compareScripts = (spec: CompareVideoSpec): string[] => [
+  spec.hook.say,
+  ...spec.items.map((it) => it.say),
+  spec.verdict.say,
+  spec.outro.say,
+]
 const LEAD_FRAMES = 6
 const GAP_FRAMES = 16
 const OUTRO_HOLD_FRAMES = 50

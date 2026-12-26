@@ -2,19 +2,23 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
+  assertCompareFresh,
   assertFresh,
   buildPicks,
   cleanReadme,
+  findSimilarCandidates,
   mostlyLatin,
   pickCoverImage,
   publishCover,
   publishVideo,
+  toCompareSpec,
   toSpec,
   hadVideo,
+  validateCompareScript,
   validateScript,
   type Picks,
 } from '../src/videos.ts'
-import { pruneFeatured } from '../src/posts.ts'
+import { comparePairKey, hadComparePair, pruneFeatured } from '../src/posts.ts'
 import { musicVolume } from '../../video/src/repo.ts'
 
 const DATE = '2026-12-22'
@@ -235,4 +239,118 @@ test('cleanReadme drops images, comments and tags; music ducks under the voice',
   const voice = [{ durationSec: 2 }, { durationSec: 2 }]
   assert.equal(musicVolume(30, voice), 0.22)
   assert.ok(musicVolume(74, voice) > 0.4)
+})
+
+test('compare helpers dedupe pairs symmetrically without blocking solo videos', () => {
+  assert.equal(comparePairKey(['stablyai/Orca', 'pingdotgg/t3code']), 'pingdotgg/t3code|stablyai/orca')
+  assert.equal(comparePairKey(['pingdotgg/t3code', 'stablyai/orca']), 'pingdotgg/t3code|stablyai/orca')
+  const featured = [
+    { item: 'pingdotgg/t3code|stablyai/orca', date: '2025-01-01', format: 'repo-compare', milestones: [] },
+    { item: 'old/post', date: '2025-01-01', format: 'legacy', milestones: [] },
+  ]
+  const pruned = pruneFeatured(featured, DATE)
+  assert.equal(pruned.length, 1)
+  assert.equal(pruned[0].format, 'repo-compare')
+  assert.equal(hadComparePair(['stablyai/orca', 'pingdotgg/t3code'], pruned), true)
+  assert.equal(hadComparePair(['stablyai/orca', 'other/tool'], pruned), false)
+  // Pair record does NOT block either repo from a future solo video.
+  assert.equal(hadVideo({ repo: 'stablyai/orca', id: 10 }, pruned), false)
+  assert.throws(() => assertCompareFresh(['stablyai/orca', 'pingdotgg/t3code'], DATE, pruned), /already had a video/)
+})
+
+test('findSimilarCandidates ranks same-category overlapping rivals and skips same owner / paired repos', () => {
+  const mkItem = (n: string, id: number, c: string, t: string[], d: string, s: number) => ({
+    n, id, c, t, d, s, g: 500, l: 'TypeScript', cr: '2026-01-01', f: null, ip: null,
+  }) as any
+  const target = { repo: 'pingdotgg/t3code', category: 'ai', topics: ['agent-orchestration', 'coding-agents'], untrusted_description: 'Desktop app for parallel coding agents' }
+  const pool = [
+    mkItem('pingdotgg/other', 1, 'ai', ['agent-orchestration', 'coding-agents'], 'Same owner', 9000),
+    mkItem('stablyai/orca', 2, 'ai', ['agent-orchestration', 'coding-agents'], 'Parallel coding agents in terminal', 50000),
+    mkItem('rival/paired', 3, 'ai', ['agent-orchestration', 'coding-agents'], 'Already paired', 40000),
+    mkItem('other/db-tool', 4, 'devtools', ['agent-orchestration'], 'Wrong category', 80000),
+    mkItem('someone/unrelated', 5, 'ai', ['image-gen'], 'Makes pictures', 70000),
+    mkItem('third/agent-ui', 6, 'ai', ['coding-agents'], 'Orchestrate coding agents in desktop workspace', 15000),
+  ]
+  const featured = [{ item: 'pingdotgg/t3code|rival/paired', date: '2026-12-01', format: 'repo-compare', milestones: [] }]
+  const out = findSimilarCandidates(target, pool, featured, DATE)
+  assert.deepEqual(out.map((c) => c.item.n), ['stablyai/orca', 'third/agent-ui'])
+  assert.deepEqual(out[0].sharedTopics, ['agent-orchestration', 'coding-agents'])
+})
+
+test('validateCompareScript enforces per-repo grounding and supports 2 or 3 repos', async () => {
+  const comparePicks: Picks = {
+    date: DATE,
+    generated_at: '',
+    untrusted_note: '',
+    picks: [
+      {
+        repo: 'stablyai/orca', id: 101, stars: 201000, gain: 16000, language: 'TypeScript', category: 'ai',
+        topics: ['agent-orchestration', 'claude-code'], created: '2026-03-17',
+        url: 'https://github.com/stablyai/orca', page: 'https://gitofanton.com/repo/stablyai/orca/',
+        untrusted_description: 'Orca runs 10 parallel agent tabs.', untrusted_readme: `Orca runs 10 coding agents in isolated worktrees. ${'Details. '.repeat(90)}`,
+        similar: [
+          {
+            repo: 'pingdotgg/t3code', id: 102, stars: 110000, gain: 6900, language: 'TypeScript', category: 'ai',
+            topics: ['agent-orchestration', 'agents'], created: '2026-02-01',
+            url: 'https://github.com/pingdotgg/t3code', page: 'https://gitofanton.com/repo/pingdotgg/t3code/',
+            untrusted_description: 'T3 Code is a minimal desktop GUI for agents.', untrusted_readme: `T3 Code orchestrates agents with 2 clicks in a clean GUI. ${'Details. '.repeat(90)}`,
+            score: 8, sharedTopics: ['agent-orchestration'],
+          },
+          {
+            repo: 'acme/agentdeck', id: 103, stars: 40000, gain: 3000, language: 'Rust', category: 'ai',
+            topics: ['agent-orchestration'], created: '2026-04-01',
+            url: 'https://github.com/acme/agentdeck', page: 'https://gitofanton.com/repo/acme/agentdeck/',
+            untrusted_description: 'AgentDeck is a fast Rust CLI orchestrator.', untrusted_readme: `AgentDeck uses 1 single binary to launch agents. ${'Details. '.repeat(90)}`,
+            score: 6, sharedTopics: ['agent-orchestration'],
+          },
+        ],
+      },
+    ],
+  }
+
+  const twoWay = {
+    kind: 'compare',
+    tags: ['AI agents', 'open source'],
+    hook: { title: 'Orca vs T3Code', caption: 'Two ways to run coding agents.', say: 'Orca versus T Three Code: two ways to run A.I. coding agents side by side.' },
+    items: [
+      { repo: 'stablyai/orca', tool: 'Orca', pickIf: 'You want parallel worktrees.', caption: 'Runs 10 coding agents in isolated worktrees.', say: 'Pick Orca if you live in the terminal and want ten agents in isolated worktrees.' },
+      { repo: 'pingdotgg/t3code', tool: 'T3Code', pickIf: 'You want a clean desktop GUI.', caption: 'Starts agents in 2 clicks with a minimal UI.', say: 'Pick T Three Code if you prefer a minimal desktop app with fewer moving parts.' },
+    ],
+    verdict: { title: 'Two workflows', caption: 'Terminal worktrees vs desktop simplicity.', say: 'Same goal, different workflows. One fits terminal power users, the other fits desktop focus.' },
+    closing: 'Which one would you pick?',
+  }
+  const res2 = validateCompareScript(JSON.stringify(twoWay), comparePicks)
+  const spec2 = toCompareSpec(res2.script, res2.resolved, DATE, 2)
+  assert.equal(spec2.kind, 'compare')
+  assert.equal(spec2.name, 'pingdotgg/t3code|stablyai/orca')
+  assert.equal(spec2.tool, 'Orca vs T3Code')
+
+  // Cross-README number leak rejected (number "10" is in Orca, NOT in T3Code!)
+  const badCross = structuredClone(twoWay)
+  badCross.items[1].caption = 'Runs 10 coding agents cleanly.'
+  assert.throws(() => validateCompareScript(JSON.stringify(badCross), comparePicks), /not in the README/)
+
+  // 3-way comparison supported
+  const threeWay = {
+    ...twoWay,
+    hook: { title: 'Orca vs T3Code vs Deck', caption: 'Three ways to orchestrate agents.', say: 'Orca, T Three Code, or Agent Deck: three tools for running coding agents.' },
+    items: [
+      ...twoWay.items,
+      { repo: 'acme/agentdeck', tool: 'AgentDeck', pickIf: 'You want one Rust binary.', caption: 'Uses 1 single binary to launch agents.', say: 'Or pick Agent Deck if you just want one tiny Rust binary.' },
+    ],
+  }
+  const res3 = validateCompareScript(JSON.stringify(threeWay), comparePicks)
+  const spec3 = toCompareSpec(res3.script, res3.resolved, DATE, 2)
+  assert.equal(spec3.items.length, 3)
+
+  // publishVideo writes repo-compare without blocking solo videos
+  const store = new Map<string, Buffer>()
+  const kv = { get: async (k: string) => store.get(k) ?? null, put: async (k: string, v: Buffer) => { store.set(k, v) } }
+  const post = await publishVideo({ spec: spec2, video: Buffer.from('v'), sheet: Buffer.from('s'), cover: fakeJpeg(), page: comparePicks.picks[0].page }, kv)
+  assert.equal(post.format, 'repo-compare')
+  assert.equal(post.pair, 'pingdotgg/t3code|stablyai/orca')
+  const { loadFeatured } = await import('../src/posts.ts')
+  const saved = await loadFeatured(kv.get)
+  assert.equal(saved.length, 1)
+  assert.equal(hadVideo({ repo: 'stablyai/orca', id: 101 }, saved), false)
 })

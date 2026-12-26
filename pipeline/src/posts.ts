@@ -69,7 +69,18 @@ export function passesHardRules(c: CandidateCheck, date: string): boolean {
   return daysBetween(c.createdAt.slice(0, 10), date) >= MIN_ITEM_AGE_DAYS
 }
 
-/** Prune featured records older than `retentionDays` (default 60) relative to `date`. Repo videos stay forever: a repo never gets a second one. */
+/** Canonical sorted lowercase key for a 2–3 repo comparison pair/group (`a|b` or `a|b|c`). */
+export function comparePairKey(repos: readonly string[]): string {
+  return [...repos].map((r) => r.trim().toLowerCase()).sort().join('|')
+}
+
+/** True when the exact set of repos already had a comparison video (order-independent). */
+export function hadComparePair(repos: readonly string[], featured: readonly FeaturedRecord[]): boolean {
+  const key = comparePairKey(repos)
+  return featured.some((r) => r.format === 'repo-compare' && r.item.toLowerCase() === key)
+}
+
+/** Prune featured records older than `retentionDays` (default 60) relative to `date`. Repo videos and compare pairs stay forever. */
 export function pruneFeatured(
   records: readonly FeaturedRecord[],
   date: string,
@@ -78,7 +89,7 @@ export function pruneFeatured(
   assertValidDate(date)
   return records.filter((r) => {
     if (!r || typeof r.item !== 'string' || !isValidDate(r.date)) return false
-    if (r.format === 'repo-video') return true
+    if (r.format === 'repo-video' || r.format === 'repo-compare') return true
     const age = daysBetween(r.date, date)
     return age <= retentionDays
   })
