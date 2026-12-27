@@ -32,7 +32,7 @@ export const README_MAX_CHARS = 12_000
 const README_MIN_CHARS = 600
 const REPO_RE = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/
 /** Repos that are reading material, not a tool a video can explain. */
-const NOT_A_TOOL_RE = /awesome|roadmap|interview|curated list|cheat ?sheet|tutorial|\bcourse\b|\bbooks?\b|leaked|system prompts/i
+const NOT_A_TOOL_RE = /awesome|roadmap|interview|curated list|cheat ?sheet|tutorial|\bcourse\b|\bbooks?\b|leaked|system prompts|\bprompts\b/i
 
 export type SimilarPick = Omit<Pick, 'similar'> & { score: number; sharedTopics: string[] }
 export type Pick = {
@@ -53,30 +53,54 @@ export type Pick = {
 export type Picks = { date: string; generated_at: string; untrusted_note: string; picks: Pick[] }
 
 export const SIMILAR_MAX_CANDIDATES = 3
-export const SIMILAR_MIN_SCORE = 3
+export const SIMILAR_MIN_SCORE = 5
 const DESC_STOPWORDS = new Set([
-  'a', 'an', 'and', 'app', 'are', 'as', 'at', 'be', 'built', 'by', 'can', 'code', 'for', 'free', 'from',
-  'github', 'in', 'into', 'is', 'it', 'its', 'like', 'made', 'more', 'new', 'of', 'on', 'open', 'or',
-  'project', 'repo', 'repository', 'run', 'simple', 'source', 'that', 'the', 'this', 'to', 'tool',
-  'tools', 'use', 'using', 'via', 'with', 'without', 'your',
+  'a', 'about', 'all', 'also', 'alternative', 'an', 'and', 'any', 'app', 'apps', 'are', 'as', 'at',
+  'based', 'be', 'best', 'bot', 'bots', 'build', 'built', 'by', 'can', 'clean', 'code', 'coding',
+  'cross', 'data', 'dev', 'developer', 'developers', 'down', 'driven', 'easy', 'end', 'everything',
+  'fast', 'first', 'for', 'free', 'from', 'full', 'gen', 'github', 'hosted', 'in', 'into', 'is',
+  'it', 'its', 'just', 'like', 'lightweight', 'local', 'made', 'minimal', 'modern', 'more', 'multi',
+  'native', 'new', 'next', 'of', 'on', 'one', 'only', 'open', 'or', 'own', 'platform', 'powerful',
+  'powered', 'private', 'project', 'projects', 'real', 'repo', 'repository', 'run', 'runs', 'rust',
+  'self', 'simple', 'source', 'stack', 'straight', 'system', 'systems', 'that', 'the', 'this',
+  'time', 'to', 'tool', 'tools', 'universal', 'use', 'using', 'via', 'web', 'with', 'without',
+  'workflow', 'workflows', 'you', 'your', 'agent', 'agents', 'llm', 'llms', 'claude', 'codex',
+  'opencode', 'cursor', 'grok', 'openai', 'anthropic', 'agnostic', 'anything', 'framework',
+  'harness', 'library', 'never', 'python', 'typescript', 'javascript', 'golang', 'swift', 'kotlin',
+  'java', 'cpp', 'discord', 'http', 'https', 'www', 'com', 'org', 'net', 'dev', 'io',
 ])
 
 const GENERIC_TOPICS = new Set([
-  'ai', 'agent', 'agents', 'ai-agent', 'ai-agents', 'llm', 'llms', 'chatgpt', 'openai',
-  'open-source', 'opensource', 'python', 'typescript', 'javascript', 'rust', 'go', 'cli',
-  'devtools', 'developer-tools', 'productivity', 'automation', 'machine-learning',
+  'ai', 'agent', 'agents', 'ai-agent', 'ai-agents', 'autonomous-agents', 'agentic',
+  'llm', 'llms', 'gpt', 'chatgpt', 'openai', 'anthropic', 'claude', 'claude-code', 'codex',
+  'mcp', 'model-context-protocol', 'agent-skills', 'skills', 'dsh-plugin', 'plugin', 'plugins',
+  'open-source', 'opensource', 'local-first', 'self-hosted', 'free',
+  'python', 'typescript', 'javascript', 'rust', 'go', 'golang', 'cpp', 'java', 'swift', 'kotlin',
+  'cli', 'terminal', 'gui', 'app', 'desktop', 'mobile', 'web', 'macos', 'windows', 'linux', 'ios', 'android',
+  'devtools', 'developer-tools', 'productivity', 'automation', 'machine-learning', 'deep-learning',
+  'simulation', 'platform', 'framework', 'sdk', 'api', 'library', 'toolkit', 'harness',
+  'security', 'cybersecurity', 'hacking', 'red-team', 'pentest',
 ])
 
 const descTokens = (s: string | null | undefined): Set<string> => {
   const out = new Set<string>()
   if (!s) return out
-  for (const w of s.toLowerCase().split(/[^a-z0-9]+/)) {
+  const noUrls = s.replace(/https?:\/\/\S+/gi, ' ').replace(/\bwww\.\S+/gi, ' ')
+  for (const w of noUrls.toLowerCase().split(/[^a-z0-9]+/)) {
     if (w.length >= 3 && !DESC_STOPWORDS.has(w)) out.add(w)
   }
   return out
 }
 
-/** Deterministic rival candidate ranking using category, topic overlap, description overlap, and popularity. */
+const isSoloFeatured = (it: { n: string; id?: number }, featured: readonly FeaturedRecord[]) =>
+  featured.some((r) => r.format === 'repo-video' && ((it.id !== undefined && r.id === it.id) || r.item.toLowerCase() === it.n.toLowerCase()))
+
+/**
+ * Deterministic rival candidate ranking using category, NON-generic topic overlap,
+ * URL-stripped description overlap, popularity, and a small bonus for already-featured solo repos.
+ * Requires real semantic overlap (2+ specific topics, 2+ specific description words, or 1+ of each)
+ * so broad AI/vendor tags (`claude-code`, `mcp`, `simulation`) never pair unrelated repos.
+ */
 export function findSimilarCandidates(
   target: { repo: string; category: string; topics: readonly string[]; untrusted_description: string | null },
   pool: readonly View['items'][number][],
@@ -86,7 +110,7 @@ export function findSimilarCandidates(
 ): { item: View['items'][number]; score: number; sharedTopics: string[] }[] {
   const targetOwner = target.repo.split('/')[0].toLowerCase()
   const targetLower = target.repo.toLowerCase()
-  const targetTopics = new Set(target.topics.map((t) => t.toLowerCase()))
+  const targetTopics = new Set(target.topics.map((t) => t.toLowerCase()).filter((t) => !GENERIC_TOPICS.has(t)))
   const targetTokens = descTokens(target.untrusted_description)
   const seen = new Set<string>()
   const scored: { item: View['items'][number]; score: number; sharedTopics: string[] }[] = []
@@ -102,16 +126,22 @@ export function findSimilarCandidates(
     if (hadComparePair([target.repo, it.n], featured)) continue
 
     const sharedTopics = it.t.filter((t) => targetTopics.has(t.toLowerCase()))
-    const topicScore = sharedTopics.reduce((sum, t) => sum + (GENERIC_TOPICS.has(t.toLowerCase()) ? 0.5 : 4), 0)
     const candTokens = descTokens(it.d)
     let sharedDesc = 0
     for (const tok of targetTokens) {
       if (candTokens.has(tok)) sharedDesc++
     }
-    const baseScore = topicScore + Math.min(sharedDesc, 4) * 1.5
+    const qualifies =
+      sharedTopics.length >= 2 ||
+      sharedDesc >= 2 ||
+      (sharedTopics.length >= 1 && sharedDesc >= 1)
+    if (!qualifies) continue
+
+    const baseScore = sharedTopics.length * 4 + Math.min(sharedDesc, 5) * 2.5
     if (baseScore < SIMILAR_MIN_SCORE) continue
-    const starBonus = Math.min(3, Math.log10(Math.max(1, it.s)) * 0.5)
-    scored.push({ item: it, score: Number((baseScore + starBonus).toFixed(2)), sharedTopics })
+    const starBonus = Math.min(2, Math.log10(Math.max(1, it.s)) * 0.35)
+    const featuredBonus = isSoloFeatured(it, featured) ? 1.5 : 0
+    scored.push({ item: it, score: Number((baseScore + starBonus + featuredBonus).toFixed(2)), sharedTopics })
   }
 
   scored.sort((a, b) => b.score - a.score || b.item.s - a.item.s)

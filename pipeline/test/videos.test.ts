@@ -354,3 +354,24 @@ test('validateCompareScript enforces per-repo grounding and supports 2 or 3 repo
   assert.equal(saved.length, 1)
   assert.equal(hadVideo({ repo: 'stablyai/orca', id: 101 }, saved), false)
 })
+
+test('findSimilarCandidates ignores generic vendor/platform tags and URL tokens, and boosts solo-featured rivals', () => {
+  const mkItem = (n: string, id: number, c: string, t: string[], d: string, s: number) => ({
+    n, id, c, t, d, s, g: 500, l: 'TypeScript', cr: '2026-01-01', f: null, ip: null,
+  }) as any
+  const target = {
+    repo: 'morluto/rea',
+    category: 'ai',
+    topics: ['anthropic', 'claude-code', 'mcp', 'dsh-plugin', 'simulation'],
+    untrusted_description: 'Reverse engineer native binaries https://discord.gg/reatools',
+  }
+  const pool = [
+    mkItem('bad/generic-tags', 1, 'ai', ['anthropic', 'claude-code', 'mcp', 'dsh-plugin', 'simulation'], 'Unrelated slides https://discord.gg/foo', 90000),
+    mkItem('bad/url-only', 2, 'ai', ['ai'], 'Chat tool https://discord.gg/bar', 80000),
+    mkItem('kalil0321/reverse-api-engineer', 3, 'ai', ['api'], 'Reverse engineer web apps into clean clients', 12000),
+    mkItem('other/re-tool', 4, 'ai', ['api'], 'Reverse engineer binary apps', 12000),
+  ]
+  const featured = [{ item: 'kalil0321/reverse-api-engineer', id: 3, date: '2026-12-26', format: 'repo-video', milestones: [] }]
+  const out = findSimilarCandidates(target, pool, featured, DATE)
+  assert.deepEqual(out.map((c) => c.item.n), ['kalil0321/reverse-api-engineer', 'other/re-tool'])
+})
