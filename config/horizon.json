@@ -6,23 +6,23 @@
     "temperature": 0.2,
     "max_tokens": 4096,
     "throttle_sec": 0,
-    "analysis_concurrency": 4,
+    "analysis_concurrency": 8,
     "enrichment_concurrency": 2,
     "languages": ["en"]
   },
   "collection": {
-    "time_window_hours": 36
+    "time_window_hours": 168
   },
   "processing": {
     "profiles_dir": "profiles",
     "default_profile": "tech-news",
     "profile_settings": {
       "tech-news": {
-        "threshold": 6.5,
+        "threshold": 5.5,
         "topic_dedup": true
       },
       "tech-blog": {
-        "threshold": 6.0,
+        "threshold": 5.0,
         "topic_dedup": true
       }
     }
@@ -33,7 +33,7 @@
   "sources": {
     "hackernews": {
       "enabled": true,
-      "fetch_top_stories": 25,
+      "fetch_top_stories": 30,
       "min_score": 100,
       "profile": "tech-news"
     },

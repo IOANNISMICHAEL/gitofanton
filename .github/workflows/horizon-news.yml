@@ -12,9 +12,9 @@ on:
   workflow_dispatch:
     inputs:
       hours:
-        description: 'Lookback window in hours (default 36)'
+        description: 'Lookback window in hours (default 168)'
         required: false
-        default: '36'
+        default: '168'
         type: string
 
 permissions:
@@ -92,7 +92,7 @@ jobs:
             --data-dir "$RUNNER_TEMP/horizon-data" \
             --horizon-dir "$RUNNER_TEMP/horizon" \
             --out "$RUNNER_TEMP/horizon-raw.json" \
-            --hours "${{ inputs.hours || '36' }}"
+            --hours "${{ inputs.hours || '168' }}"
 
       - name: Validate and publish to KV
         if: steps.check.outputs.ready == 'true'
