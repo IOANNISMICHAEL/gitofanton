@@ -54,7 +54,7 @@ def resolve_provider() -> tuple[AIProvider, str, str, str | None] | None:
     if os.environ.get("OPENROUTER_API_KEY"):
         return (
             AIProvider.OPENAI,
-            os.environ.get("HORIZON_MODEL") or "google/gemini-2.5-flash",
+            os.environ.get("HORIZON_MODEL") or "deepseek/deepseek-v4.1-flash-1214",
             "OPENROUTER_API_KEY",
             "https://openrouter.ai/api/v1",
         )
