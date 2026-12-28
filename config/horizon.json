@@ -30,9 +30,6 @@
   "display": {
     "icon_style": "emoji"
   },
-  "email": {
-    "enabled": false
-  },
   "sources": {
     "hackernews": {
       "enabled": true,
