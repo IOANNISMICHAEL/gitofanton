@@ -82,8 +82,16 @@ export function NewsletterList({ news }: { news: News }) {
           <li key={i.u}>
             <a href={i.u} target="_blank" rel="noopener" className="block py-3 hover:text-foreground">
               <span className="block text-foreground">{i.t}</span>
-              <span className="font-mono text-xs text-muted-foreground">
-                {sourceById.get(i.s)?.name ?? i.s} · {i.d.slice(0, 10)}
+              {i.sum ? <span className="mt-0.5 line-clamp-2 block text-sm text-muted-foreground">{i.sum}</span> : null}
+              <span className="mt-1 flex items-center gap-2 font-mono text-xs text-muted-foreground">
+                <span>
+                  {sourceById.get(i.s)?.name ?? i.s} · {i.d.slice(0, 10)}
+                </span>
+                {typeof i.sc === "number" ? (
+                  <span className="rounded border border-border px-1.5 py-0.5 text-[11px] tabular-nums text-foreground/80">
+                    {i.sc.toFixed(1)}
+                  </span>
+                ) : null}
               </span>
             </a>
           </li>

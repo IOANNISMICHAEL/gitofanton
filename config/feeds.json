@@ -16,7 +16,6 @@
     { "id": "theverge-ai", "name": "The Verge AI", "category": "media", "url": "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml", "hosts": ["www.theverge.com"] },
     { "id": "mit-tr", "name": "MIT Tech Review", "category": "media", "url": "https://www.technologyreview.com/feed/", "hosts": ["www.technologyreview.com"] },
     { "id": "infoq-ai", "name": "InfoQ AI & ML", "category": "media", "url": "https://feed.infoq.com/ai-ml-data-eng/news/", "hosts": ["www.infoq.com"] },
-    { "id": "arstechnica", "name": "Ars Technica", "category": "media", "url": "https://feeds.arstechnica.com/arstechnica/technology-lab", "hosts": ["arstechnica.com"] },
-    { "id": "lobsters", "name": "Lobsters", "category": "community", "url": "https://lobste.rs/rss" }
+    { "id": "arstechnica", "name": "Ars Technica", "category": "media", "url": "https://feeds.arstechnica.com/arstechnica/technology-lab", "hosts": ["arstechnica.com"] }
   ]
 }

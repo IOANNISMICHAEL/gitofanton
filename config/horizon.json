@@ -1,0 +1,63 @@
+{
+  "ai": {
+    "provider": "gemini",
+    "model": "gemini-3.6-flash",
+    "api_key_env": "HORIZON_API_KEY",
+    "temperature": 0.2,
+    "max_tokens": 4096,
+    "throttle_sec": 0,
+    "analysis_concurrency": 4,
+    "enrichment_concurrency": 2,
+    "languages": ["en"]
+  },
+  "collection": {
+    "time_window_hours": 36
+  },
+  "processing": {
+    "profiles_dir": "profiles",
+    "default_profile": "tech-news",
+    "profile_settings": {
+      "tech-news": {
+        "threshold": 6.5,
+        "topic_dedup": true
+      },
+      "tech-blog": {
+        "threshold": 6.0,
+        "topic_dedup": true
+      }
+    }
+  },
+  "display": {
+    "icon_style": "emoji"
+  },
+  "email": {
+    "enabled": false
+  },
+  "sources": {
+    "hackernews": {
+      "enabled": true,
+      "fetch_top_stories": 25,
+      "min_score": 100,
+      "profile": "tech-news"
+    },
+    "rss": [
+      { "name": "OpenAI News", "url": "https://openai.com/news/rss.xml", "enabled": true, "category": "ai-labs", "profile": "tech-news" },
+      { "name": "Google DeepMind", "url": "https://deepmind.google/blog/rss.xml", "enabled": true, "category": "ai-labs", "profile": "tech-news" },
+      { "name": "Google AI", "url": "https://blog.google/technology/ai/rss/", "enabled": true, "category": "ai-labs", "profile": "tech-news" },
+      { "name": "Hugging Face", "url": "https://huggingface.co/blog/feed.xml", "enabled": true, "category": "ai-labs", "profile": "tech-blog" },
+      { "name": "NVIDIA Developer", "url": "https://developer.nvidia.com/blog/feed/", "enabled": true, "category": "ai-labs", "profile": "tech-blog" },
+      { "name": "PyTorch Blog", "url": "https://pytorch.org/blog/feed/", "enabled": true, "category": "ai-labs", "profile": "tech-blog" },
+      { "name": "GitHub Blog", "url": "https://github.blog/feed/", "enabled": true, "category": "engineering", "profile": "tech-blog" },
+      { "name": "GitHub Changelog", "url": "https://github.blog/changelog/feed/", "enabled": true, "category": "engineering", "profile": "tech-news" },
+      { "name": "Cloudflare Blog", "url": "https://blog.cloudflare.com/rss/", "enabled": true, "category": "engineering", "profile": "tech-blog" },
+      { "name": "Vercel Blog", "url": "https://vercel.com/atom", "enabled": true, "category": "engineering", "profile": "tech-blog" },
+      { "name": "The Pragmatic Engineer", "url": "https://newsletter.pragmaticengineer.com/feed", "enabled": true, "category": "engineering", "profile": "tech-blog" },
+      { "name": "Latent Space", "url": "https://www.latent.space/feed", "enabled": true, "category": "media", "profile": "tech-news" },
+      { "name": "TechCrunch AI", "url": "https://techcrunch.com/category/artificial-intelligence/feed/", "enabled": true, "category": "media", "profile": "tech-news" },
+      { "name": "The Verge AI", "url": "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml", "enabled": true, "category": "media", "profile": "tech-news" },
+      { "name": "MIT Tech Review", "url": "https://www.technologyreview.com/feed/", "enabled": true, "category": "media", "profile": "tech-news" },
+      { "name": "InfoQ AI & ML", "url": "https://feed.infoq.com/ai-ml-data-eng/news/", "enabled": true, "category": "media", "profile": "tech-news" },
+      { "name": "Ars Technica", "url": "https://feeds.arstechnica.com/arstechnica/technology-lab", "enabled": true, "category": "media", "profile": "tech-news" }
+    ]
+  }
+}

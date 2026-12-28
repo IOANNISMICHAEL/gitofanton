@@ -78,6 +78,8 @@ export type NewsletterNewsItem = {
   date: string
   sourceId: string
   sourceName: string
+  score?: number
+  summary?: string
 }
 
 export type NewsletterRepoItem = {
@@ -265,14 +267,16 @@ function selectNewsItems(data: NewsData | null, limit = NEWS_LIMIT, skipUrls = n
   for (const s of data.sources ?? []) {
     if (s?.id && s?.name && !sourceNames.has(s.id)) sourceNames.set(s.id, s.name)
   }
-  const sorted = [...data.items].sort((a, b) => String(b.d ?? '').localeCompare(String(a.d ?? '')))
+  const sorted = [...data.items].sort(
+    (a, b) => (b.sc ?? -1) - (a.sc ?? -1) || String(b.d ?? '').localeCompare(String(a.d ?? '')),
+  )
   const perSource = new Map<string, number>()
   const seenUrls = new Set<string>()
   const out: NewsletterNewsItem[] = []
   for (const item of sorted) {
     if (out.length >= limit) break
     if (!item || typeof item.t !== 'string' || typeof item.u !== 'string' || typeof item.s !== 'string') continue
-    // Only include articles from our curated config/feeds.json hosts (excludes open aggregators like Lobsters).
+    // Only include articles from our curated config/feeds.json hosts (excludes open aggregators).
     if (!isAllowedLink(item.u, false, true)) continue
     if (!FEED_NAMES.has(item.s)) continue
     const uKey = normUrl(item.u)
@@ -281,6 +285,11 @@ function selectNewsItems(data: NewsData | null, limit = NEWS_LIMIT, skipUrls = n
     if (count >= NEWS_PER_SOURCE_LIMIT) continue
     const title = cleanDescription(item.t, 140)
     if (!title) continue
+    const score =
+      typeof item.sc === 'number' && Number.isFinite(item.sc)
+        ? Math.max(0, Math.min(10, Math.round(item.sc * 10) / 10))
+        : undefined
+    const summary = typeof item.sum === 'string' ? (cleanDescription(item.sum, 180) ?? undefined) : undefined
     seenUrls.add(uKey)
     perSource.set(item.s, count + 1)
     out.push({
@@ -289,6 +298,8 @@ function selectNewsItems(data: NewsData | null, limit = NEWS_LIMIT, skipUrls = n
       date: typeof item.d === 'string' ? item.d.slice(0, 10) : '',
       sourceId: item.s,
       sourceName: sourceNames.get(item.s) ?? item.s,
+      ...(score !== undefined ? { score } : {}),
+      ...(summary ? { summary } : {}),
     })
   }
   return out
@@ -589,6 +600,7 @@ function renderSignalsBoxHtml(
       [
         `<div style="margin-bottom:4px;font:400 12px/1.2 ${FONT_SANS};color:${MUTED};">${escapeHtml(item.sourceName)}${item.date ? ` &middot; ${escapeHtml(item.date)}` : ''}</div>`,
         `<div style="font:700 16px/1.35 ${FONT_SANS};color:${INK};"><a href="${escapeHtml(item.url)}" style="color:${INK};text-decoration:none;">${escapeHtml(item.title)}</a></div>`,
+        ...(item.summary ? [`<div style="margin-top:4px;font:400 14px/1.45 ${FONT_SANS};color:${MUTED};">${escapeHtml(item.summary)}</div>`] : []),
         `<div style="margin-top:5px;font:400 13px/1.35 ${FONT_SANS};"><a href="${escapeHtml(item.url)}" style="color:${ACCENT};text-decoration:underline;">Read article</a></div>`,
       ].join(''),
     )
@@ -645,7 +657,12 @@ function renderAppLineText(app: NewsletterAppItem): string {
 }
 
 function renderNewsLineText(item: NewsletterNewsItem): string {
-  return `- ${item.title} (${item.sourceName}${item.date ? `, ${item.date}` : ''})\n  Read: ${item.url}`
+  const lines = [
+    `- ${item.title} (${item.sourceName}${item.date ? `, ${item.date}` : ''})`,
+    ...(item.summary ? [`  ${item.summary}`] : []),
+    `  Read: ${item.url}`,
+  ]
+  return lines.join('\n')
 }
 
 /**

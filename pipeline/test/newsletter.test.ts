@@ -282,6 +282,50 @@ test('daily newsletter dedupe skips recently sent repos, apps, and news and fall
   assert.ok(!nl.news.some((n) => n.url === 'https://openai.com/index/one'))
 })
 
+test('buildNewsletter ranks Horizon-scored news above newer un-scored items and renders sanitized summaries', async () => {
+  const fixtures: Record<string, unknown> = baseFixtures()
+  fixtures['/news.json'] = {
+    sources: [
+      { id: 'openai', name: 'OpenAI News', category: 'ai-labs' },
+      { id: 'deepmind', name: 'Google DeepMind', category: 'ai-labs' },
+      { id: 'github', name: 'GitHub Blog', category: 'engineering' },
+    ],
+    total: 3,
+    items: [
+      { t: 'Newer Unscored Post', u: 'https://openai.com/index/new', d: '2026-12-26T10:00:00Z', s: 'openai' },
+      {
+        t: 'Higher Scored DeepMind Paper',
+        u: 'https://deepmind.google/blog/paper/',
+        d: '2026-12-24T10:00:00Z',
+        s: 'deepmind',
+        sc: 9.2,
+        sum: 'Breakthrough summary without https://evil.example links',
+      },
+      {
+        t: 'Mid Scored GitHub Update',
+        u: 'https://blog.github.com/2026-12-25-mid/',
+        d: '2026-12-25T10:00:00Z',
+        s: 'github',
+        sc: 7.5,
+        sum: 'Concise engineering summary.',
+      },
+    ],
+  }
+  const nl = await buildNewsletter({
+    date: DATE,
+    mode: 'dry-run',
+    fetcher: mockDataFetcher(fixtures),
+  })
+  assert.deepEqual(
+    nl.news.map((n) => n.title),
+    ['Higher Scored DeepMind Paper', 'Mid Scored GitHub Update', 'Newer Unscored Post'],
+  )
+  assert.ok(nl.html.includes('Breakthrough summary without links'))
+  assert.ok(!nl.html.includes('evil.example'))
+  assert.ok(!nl.html.includes('9.2'))
+  assert.ok(nl.text.includes('Concise engineering summary.'))
+})
+
 test('link whitelist rejects external domains, javascript: URLs, and non-https links', () => {
   assert.equal(isAllowedLink('https://gitofanton.com/trending/'), true)
   assert.equal(isAllowedLink('https://github.com/acme/alpha'), true)
