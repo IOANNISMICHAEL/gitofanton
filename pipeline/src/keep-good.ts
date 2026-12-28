@@ -15,7 +15,7 @@ export const COLLAPSE_SHARE = 0.3
 /** Lists smaller than this before are too small for the collapse rule (only "came out empty" applies). */
 export const COLLAPSE_MIN_BEFORE = 30
 
-type ListFile = { total: number; items: unknown[] }
+type ListFile = { total: number; items: unknown[]; engine?: string }
 
 /** A list file: `{ total, items }`, or apps.json's `{ apps }` (counted the same way). */
 function readList(path: string): ListFile | null {
@@ -42,6 +42,8 @@ function files(dir: string): string[] {
 export function failure(before: ListFile, after: ListFile | null): string | null {
   if (!after) return 'missing'
   if (before.items.length > 0 && after.items.length === 0) return `empty (was ${before.total})`
+  // An intentional engine switch (e.g. raw RSS -> Horizon curated feed) legitimately resets list size.
+  if (before.engine !== after.engine) return null
   if (before.total >= COLLAPSE_MIN_BEFORE && after.total < before.total * COLLAPSE_SHARE) return `dropped from ${before.total} to ${after.total}`
   return null
 }

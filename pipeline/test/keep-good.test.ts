@@ -47,3 +47,12 @@ test('keepGood: an apps.json that came out empty keeps the last good apps', () =
   assert.equal(JSON.parse(readFileSync(join(fresh, 'apps.json'), 'utf8')).apps.length, 2)
 })
 
+test('failure: engine switch (RSS -> Horizon) resets collapse baseline, but empty still fails', () => {
+  assert.equal(failure({ total: 204, items: [{}] }, { engine: 'horizon', total: 44, items: [{}] }), null)
+  assert.equal(failure({ total: 204, items: [{}] }, { engine: 'horizon', total: 0, items: [] }), 'empty (was 204)')
+  assert.equal(
+    failure({ engine: 'horizon', total: 60, items: [{}] }, { engine: 'horizon', total: 10, items: [{}] }),
+    'dropped from 60 to 10',
+  )
+})
+
