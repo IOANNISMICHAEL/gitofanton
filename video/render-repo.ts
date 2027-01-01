@@ -33,6 +33,7 @@ const MAX_VIDEO_BYTES = 20 * 1024 * 1024 // KV stops at 25 MiB
 const MIN_COVER_BYTES = 10 * 1024
 const MAX_COVER_BYTES = 8 * 1024 * 1024
 const MAX_SECONDS = 50
+const MAX_COMPARE_SECONDS = 65
 const TTS_TIMEOUT_MS = 3 * 60 * 1000
 
 async function withTimeout<T>(work: Promise<T>, ms: number, message: string): Promise<T> {
@@ -135,7 +136,8 @@ try {
         'Kokoro TTS timed out after 3 minutes while loading the voice model or generating audio',
       )
       seconds = repoTotalFrames(voice) / REPO_FPS
-      if (seconds > MAX_SECONDS) throw new Error(`Video would be ${seconds.toFixed(0)} s; the limit is ${MAX_SECONDS} s. Shorten the script.`)
+      console.log(`Voice generated: ${seconds.toFixed(1)} s total (${voice.map((v) => v.durationSec.toFixed(1)).join(' + ')} s)`)
+      if (seconds > MAX_COMPARE_SECONDS) throw new Error(`Video would be ${seconds.toFixed(0)} s; the limit is ${MAX_COMPARE_SECONDS} s. Shorten the script.`)
       music = REPO_BGM[compareInput.slot] ?? 'cyber_grid'
       const masterFile = buildMasterAudio({
         audioScriptsDir: join(here, 'audio'),
@@ -230,6 +232,7 @@ try {
         'Kokoro TTS timed out after 3 minutes while loading the voice model or generating audio',
       )
       seconds = repoTotalFrames(voice) / REPO_FPS
+      console.log(`Voice generated: ${seconds.toFixed(1)} s total (${voice.map((v) => v.durationSec.toFixed(1)).join(' + ')} s)`)
       if (seconds > MAX_SECONDS) throw new Error(`Video would be ${seconds.toFixed(0)} s; the limit is ${MAX_SECONDS} s. Shorten the script.`)
 
       music = REPO_BGM[input.slot] ?? ''
@@ -290,6 +293,10 @@ try {
       }
     }
   }
+} catch (err) {
+  // Always print the real error message cleanly (avoiding phonemizer's Emscripten listener dumping 65 KB of minified JS + exit code 7).
+  console.error(err instanceof Error ? (err.stack ?? err.message) : String(err))
+  process.exitCode = 1
 } finally {
   rmSync(publicDir, { recursive: true, force: true })
 }

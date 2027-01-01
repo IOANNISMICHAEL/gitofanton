@@ -57,11 +57,21 @@ export async function loadSpeaker(
     }
   }
 
+  const prevUncaught = new Set(process.listeners('uncaughtException'))
+  const prevUnhandled = new Set(process.listeners('unhandledRejection'))
   const { KokoroTTS } = await import('kokoro-js')
   const tts = await KokoroTTS.from_pretrained(modelId, {
     dtype,
     device: 'cpu',
   })
+  // phonemizer@1.2.1 (Emscripten) registers global handlers that re-throw inside the handler,
+  // turning any later Error into Node exit code 7 with 65 KB of minified JS instead of the real message.
+  for (const fn of process.listeners('uncaughtException')) {
+    if (!prevUncaught.has(fn)) process.removeListener('uncaughtException', fn)
+  }
+  for (const fn of process.listeners('unhandledRejection')) {
+    if (!prevUnhandled.has(fn)) process.removeListener('unhandledRejection', fn)
+  }
 
   return async (script, outPath) => {
     const audio = await tts.generate(script, {
